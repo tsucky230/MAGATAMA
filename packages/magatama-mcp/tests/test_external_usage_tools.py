@@ -108,7 +108,7 @@ def test_cli_usage_internal_error_exits_1_with_empty_stdout(
 def test_legacy_server_registers_tool() -> None:
     names = [t.name for t in MagatamaMcpServer(name="t").list_tools()]
     assert "analyze_external_usage" in names
-    assert len(names) == 15  # 変更前(main)の 14 に1つ足しただけ
+    assert len(names) == 16  # 14 に analyze_external_usage と trace_callers を足した
 
 
 @pytest.mark.asyncio
@@ -137,7 +137,7 @@ async def test_legacy_server_bad_path(tmp_path: Path) -> None:
 def test_fastmcp_registers_tool() -> None:
     mcp = create_mcp_server()
     assert "analyze_external_usage" in mcp._tool_manager._tools
-    assert len(mcp._tool_manager._tools) == 41  # 変更前(main)の 40 に1つ足しただけ
+    assert len(mcp._tool_manager._tools) == 42  # 40 に analyze_external_usage と trace_callers を足した
 
 
 @pytest.mark.asyncio

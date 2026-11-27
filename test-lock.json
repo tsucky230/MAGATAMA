@@ -1,0 +1,64 @@
+{
+  "commit": "215998074448499209b54fb1c33f38b54a4e2858",
+  "files": {
+    "packages/magatama-core/tests/application/test_external_usage_round5.py": "4512532babc69656721734dfd894d6ea3436d20c6dedf585f384f51d2e97fe1a",
+    "packages/magatama-core/tests/application/test_trace_callers_usecase.py": "8a1894750171cafda2a546e5f5cea83bf66d115faabaa14d24eb1bc53a466e34",
+    "packages/magatama-mcp/tests/test_external_usage_tools.py": "b6596f01980a98ce54847b7f5567d63c078810919c43a2106daf5c94629c0183",
+    "packages/magatama-mcp/tests/test_external_usage_tools_internal.py": "453b0475091c009ac7784eb468f06aa77a33370659817e0c1f10096b1151d344",
+    "packages/magatama-mcp/tests/test_round5_tools.py": "f945562e70799859c3b9631f9a616bbcefd0baf1d077ff9997b4b85bda77b603",
+    "pyproject.toml": "086c164a95b082d7230da21408d61134e915b74de485f9e8808453bc6fa1739f"
+  },
+  "frozen_at": "2026-11-27T22:49:32Z",
+  "history": [
+    {
+      "approved_by": null,
+      "at": "2026-11-27T22:28:42Z",
+      "commit": "215998074448499209b54fb1c33f38b54a4e2858",
+      "metrics": {
+        "asserts": 187,
+        "skip_markers": 0,
+        "test_functions": 81
+      },
+      "note": "契約 第5版(引数の形)と trace_callers。設計 tasks/plan.md",
+      "request": "initial"
+    },
+    {
+      "approved_by": "claude-main",
+      "at": "2026-11-27T22:38:52Z",
+      "commit": "215998074448499209b54fb1c33f38b54a4e2858",
+      "metrics": {
+        "asserts": 195,
+        "skip_markers": 0,
+        "test_functions": 83
+      },
+      "note": "Codex 計画レビューの採用: no_indexed_callers に改名、クラス本体は class_body、鍵の名前の例外、利用の地図からの結合テスト",
+      "request": "R1-codex-plan-review"
+    },
+    {
+      "approved_by": "claude-main",
+      "at": "2026-11-27T22:49:32Z",
+      "commit": "215998074448499209b54fb1c33f38b54a4e2858",
+      "metrics": {
+        "asserts": 195,
+        "skip_markers": 0,
+        "test_functions": 83
+      },
+      "note": "ruff format だけ(内容の変更なし)",
+      "request": "R2-ruff-format"
+    }
+  ],
+  "metrics": {
+    "asserts": 195,
+    "skip_markers": 0,
+    "test_functions": 83
+  },
+  "paths": [
+    "packages/magatama-core/tests/application/test_external_usage_round5.py",
+    "packages/magatama-core/tests/application/test_trace_callers_usecase.py",
+    "packages/magatama-mcp/tests/test_round5_tools.py",
+    "packages/magatama-mcp/tests/test_external_usage_tools.py",
+    "packages/magatama-mcp/tests/test_external_usage_tools_internal.py",
+    "pyproject.toml"
+  ],
+  "version": 1
+}

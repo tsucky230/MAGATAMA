@@ -3,7 +3,7 @@
 契約: KAGAMI の docs/contracts/magatama-external-usage.md の「第3版」。
 - CLI: ``magatama usage PATH ... --json [--internal]``。指定したときだけ JSON に "internal_imports" がある
 - MCP(MagatamaMcpServer と FastMCP): ``analyze_external_usage(path, exclude=None, packages=None, include_internal=False)``
-- ツールの数は変えない(MagatamaMcpServer 15、FastMCP 41)
+- ツールの数は変えない(MagatamaMcpServer 15、FastMCP 41。第5版の trace_callers で 16・42)
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ def test_cli_help_lists_internal_flag() -> None:
 @pytest.mark.asyncio
 async def test_legacy_server_include_internal(package_root: Path) -> None:
     server = MagatamaMcpServer(name="t")
-    assert len(server.list_tools()) == 15
+    assert len(server.list_tools()) == 16  # trace_callers を足した
     result = await server.call_tool("analyze_external_usage", {"path": str(package_root), "include_internal": True})
     assert result["success"] is True
     assert rows(result) == EXPECTED
@@ -68,7 +68,7 @@ async def test_legacy_server_include_internal(package_root: Path) -> None:
 @pytest.mark.asyncio
 async def test_fastmcp_include_internal(package_root: Path) -> None:
     mcp = create_mcp_server()
-    assert len(mcp._tool_manager._tools) == 41
+    assert len(mcp._tool_manager._tools) == 42  # trace_callers を足した
     result = (
         await mcp.call_tool("analyze_external_usage", {"path": str(package_root), "include_internal": True})
     ).structured_content
