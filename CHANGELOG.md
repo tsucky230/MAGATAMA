@@ -23,7 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1 本ずつ返す。部品のソースの中で危険な関数に届くかを調べる用途向け。指定しないときの出力は変えない
 - feat: `magatama usage --args`(MCP: `include_args`)で、呼び出しごとに引数の形(`args`:位置・種類・オブジェクトの鍵など)・
   `arg_count`・`has_spread_arg` と、囲んでいる関数の定義の行 `enclosing_line` を返す。文字列の定数の中身は出さない
-  (長さだけ。オブジェクトの鍵の名前は出す)。指定しないときの出力は変えない
+  (長さだけ。オブジェクトの鍵の名前は出す)
+- feat: `usage --json`(MCP: `analyze_external_usage`)の最上位に、`schema_version` の直後へ契約の版 `contract_version`(今は 5)を
+  常に出す。保存した JSON の版を見分けるため(第4版以前の出力にはこのキーがない)。ほかの出力は変えない
 - feat: CLI `magatama callers PATH --file F --function NAME [--line N] [--depth N]` と MCP ツール `trace_callers` を追加。
   comP の索引で関数を 1 つに特定し、呼び出し元を深さまでたどる。結果は `found`・`no_indexed_callers`・`unresolved`・`unknown`。
   comP の呼び出しの辺は名前で引く近似なので、`no_indexed_callers` は呼ばれていないことの証明ではない

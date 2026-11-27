@@ -740,6 +740,7 @@ def test_to_dict_shape(py_sample: Path) -> None:
     data = ExternalUsageUseCase().execute(py_sample, packages=["yaml"]).to_dict()
     assert list(data) == [
         "schema_version",
+        "contract_version",  # 契約 第5版で足した(常に出す)
         "tool",
         "root",
         "files_scanned",
@@ -749,6 +750,7 @@ def test_to_dict_shape(py_sample: Path) -> None:
         "gaps",
     ]
     assert data["schema_version"] == "1"
+    assert data["contract_version"] == 5
     assert data["tool"]["name"] == "magatama"
     assert data["tool"]["version"]
     assert "\\" not in data["root"]

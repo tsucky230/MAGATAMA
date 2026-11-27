@@ -361,6 +361,17 @@ def test_without_include_args_the_output_has_no_new_keys(sample_root: Path) -> N
     assert data["schema_version"] == "1"
 
 
+@pytest.mark.parametrize("options", [{}, {"include_args": True}, {"include_internal": True}])
+def test_contract_version_is_always_right_after_schema_version(
+    sample_root: Path, options: dict
+) -> None:
+    # 保存した JSON から版を見分けるため、オプションに関係なく常に出す(第4版以前の出力にはこのキーがない)
+    data = ExternalUsageUseCase().execute(sample_root, **options).to_dict()
+    assert list(data)[:3] == ["schema_version", "contract_version", "tool"]
+    assert data["contract_version"] == 5
+    assert type(data["contract_version"]) is int
+
+
 def test_include_args_only_adds_keys_and_changes_nothing_else(sample_root: Path) -> None:
     plain = ExternalUsageUseCase().execute(sample_root).to_dict()
     rich = ExternalUsageUseCase().execute(sample_root, include_args=True).to_dict()

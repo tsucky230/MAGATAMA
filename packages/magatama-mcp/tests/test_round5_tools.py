@@ -106,7 +106,9 @@ def test_cli_usage_args_flag(usage_root: Path) -> None:
 def test_cli_usage_without_args_flag_has_no_new_keys(usage_root: Path) -> None:
     result = CliRunner().invoke(cli, ["usage", str(usage_root), "--json"])
     assert result.exit_code == 0, result.output
-    assert "args" not in template_use(json.loads(result.stdout))
+    data = json.loads(result.stdout)
+    assert "args" not in template_use(data)
+    assert data["contract_version"] == 5
 
 
 def test_cli_help_lists_new_options() -> None:
@@ -180,6 +182,7 @@ async def test_legacy_server(usage_root: Path, ws: Path) -> None:
         "analyze_external_usage", {"path": str(usage_root), "include_args": True}
     )
     assert template_use(result)["args"] == EXPECTED_ARGS
+    assert result["contract_version"] == 5
     traced = await server.call_tool(
         "trace_callers", {"path": str(ws), "file": "src/lib.py", "function": "render", "line": 1}
     )
@@ -205,6 +208,7 @@ async def test_fastmcp(usage_root: Path, ws: Path) -> None:
         await mcp.call_tool("analyze_external_usage", {"path": str(usage_root)})
     ).structured_content
     assert "args" not in template_use(plain)
+    assert plain["contract_version"] == 5
     traced = (
         await mcp.call_tool(
             "trace_callers",

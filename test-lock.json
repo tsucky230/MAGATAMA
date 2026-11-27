@@ -1,14 +1,14 @@
 {
-  "commit": "b8de653bc6184d5fee94322a88954f9ffb1fc461",
+  "commit": "739235a08fa2287e1bfbe04bfca214de604f1d22",
   "files": {
-    "packages/magatama-core/tests/application/test_external_usage_round5.py": "8b9fa20850aad69d844025ce93a6a41c14aef014dc72f0f52c26a4244321dee6",
+    "packages/magatama-core/tests/application/test_external_usage_round5.py": "426a7f2689882e3c1135135acac498555b97670388859cb1e2d846fb3e7fc1d0",
     "packages/magatama-core/tests/application/test_trace_callers_usecase.py": "84ea4c80a569654c8dac7e85de4f5adc28e1920a59a9e32b0d7add917d7203a4",
     "packages/magatama-mcp/tests/test_external_usage_tools.py": "b6596f01980a98ce54847b7f5567d63c078810919c43a2106daf5c94629c0183",
     "packages/magatama-mcp/tests/test_external_usage_tools_internal.py": "453b0475091c009ac7784eb468f06aa77a33370659817e0c1f10096b1151d344",
-    "packages/magatama-mcp/tests/test_round5_tools.py": "f945562e70799859c3b9631f9a616bbcefd0baf1d077ff9997b4b85bda77b603",
+    "packages/magatama-mcp/tests/test_round5_tools.py": "ea9ad905ac1f8af3e45bb1fb015f555983ef9a296d2efb9d9d390d5c765adebb",
     "pyproject.toml": "086c164a95b082d7230da21408d61134e915b74de485f9e8808453bc6fa1739f"
   },
-  "frozen_at": "2026-11-27T23:18:02Z",
+  "frozen_at": "2026-11-27T23:32:16Z",
   "history": [
     {
       "approved_by": null,
@@ -81,12 +81,24 @@
       },
       "note": "reviewer の指摘: possibly_missing・コンストラクタ・型の検査・判定の順・not_found の candidates・括弧の中のコメント",
       "request": "R5-reviewer-findings"
+    },
+    {
+      "approved_by": "claude-main",
+      "at": "2026-11-27T23:32:16Z",
+      "commit": "739235a08fa2287e1bfbe04bfca214de604f1d22",
+      "metrics": {
+        "asserts": 224,
+        "skip_markers": 0,
+        "test_functions": 94
+      },
+      "note": "ユーザーの指示: JSON に契約の版(contract_version)を足す",
+      "request": "R6-contract-version"
     }
   ],
   "metrics": {
-    "asserts": 218,
+    "asserts": 224,
     "skip_markers": 0,
-    "test_functions": 93
+    "test_functions": 94
   },
   "paths": [
     "packages/magatama-core/tests/application/test_external_usage_round5.py",

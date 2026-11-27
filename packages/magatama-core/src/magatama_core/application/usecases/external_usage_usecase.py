@@ -52,8 +52,10 @@
 - 契約 第5版(2026-11-28、引数の形。KAGAMI が CVE の引き金の条件を構文で答えるため。設計は MAGATAMA の tasks/plan.md):
   - ``analyze_source(..., include_args=True)``・``execute(..., include_args=True)`` のときだけ、uses の各件に
     ``args``・``arg_count``・``has_spread_arg``・``enclosing_line`` を埋め、``to_dict()`` の uses にこの4つのキーを足す。
-    ``include_args`` が偽なら、4つとも None のままで、``to_dict()`` の出力は第4版とバイト単位で同じ。
-    ``schema_version`` は "1" のまま(足すのは省略可能なキーだけ)。imports・gaps・internal_imports と、uses の既存の
+    ``include_args`` が偽なら、4つとも None のままで、``to_dict()`` の出力は第4版に ``contract_version`` を足しただけ。
+    ``schema_version`` は "1" のまま(足すのは省略可能なキーだけ)。最上位の ``schema_version`` の直後に
+    ``contract_version``(int、この版では 5)を、オプションに関係なく常に出す。第4版以前の出力にはこのキーがないので、
+    保存した JSON の版を見分けられる。imports・gaps・internal_imports と、uses の既存の
     8つのキーの値・並び順は ``include_args`` で変わらない。
   - ``kind == "call"`` のとき: ``args`` は引数の形(ArgShape)の並び、``arg_count`` は書かれた引数の数(Python は位置引数と
     キーワード引数の合計)、``has_spread_arg`` は spread(JS の ``...x``、Python の ``*x``・``**x``)を含むか。
@@ -82,6 +84,8 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 SCHEMA_VERSION = "1"
+# 契約の版。to_dict の最上位に常に出す(第5版で足した。第4版以前の出力にはこのキーがない)
+CONTRACT_VERSION = 5
 
 LANGUAGES = ("python", "javascript", "typescript")
 
@@ -351,7 +355,7 @@ class ExternalUsageResult:
     def to_dict(self) -> dict[str, Any]:
         """契約の JSON の形にする。
 
-        キー: schema_version, tool {name: "magatama", version}, root(``/`` 区切りの絶対パス),
+        キー: schema_version, contract_version(CONTRACT_VERSION), tool {name: "magatama", version}, root(``/`` 区切りの絶対パス),
         files_scanned {python, javascript, typescript}(3言語とも必ず出す), excluded_dirs,
         imports, uses, gaps。各レコードは dataclass のフィールド名をそのままキーにし、
         names は ``[{"name": ..., "alias": ...}]``、candidates はリストか null にする。
@@ -362,6 +366,7 @@ class ExternalUsageResult:
         gaps = sorted(self.gaps, key=_gap_key)
         result = {
             "schema_version": self.schema_version,
+            "contract_version": CONTRACT_VERSION,
             "tool": {"name": "magatama", "version": self.tool_version},
             "root": self.root,
             "files_scanned": {lang: self.files_scanned.get(lang, 0) for lang in LANGUAGES},
