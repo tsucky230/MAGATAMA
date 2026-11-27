@@ -49,6 +49,22 @@
   ``files_scanned``・``schema_version`` の意味と出力は変えない。
 - 契約 第4版(2026-11-25): ``Function('return this')``・``new Function('return this')``(引数が 1 つの固定の文字列で、
   空白を除くと ``return this`` か ``return this;``)は ``dynamic_eval`` の gap にしない。ほかは今までどおり
+- 契約 第5版(2026-11-28、引数の形。KAGAMI が CVE の引き金の条件を構文で答えるため。設計は MAGATAMA の tasks/plan.md):
+  - ``analyze_source(..., include_args=True)``・``execute(..., include_args=True)`` のときだけ、uses の各件に
+    ``args``・``arg_count``・``has_spread_arg``・``enclosing_line`` を埋め、``to_dict()`` の uses にこの4つのキーを足す。
+    ``include_args`` が偽なら、4つとも None のままで、``to_dict()`` の出力は第4版とバイト単位で同じ。
+    ``schema_version`` は "1" のまま(足すのは省略可能なキーだけ)。imports・gaps・internal_imports と、uses の既存の
+    8つのキーの値・並び順は ``include_args`` で変わらない。
+  - ``kind == "call"`` のとき: ``args`` は引数の形(ArgShape)の並び、``arg_count`` は書かれた引数の数(Python は位置引数と
+    キーワード引数の合計)、``has_spread_arg`` は spread(JS の ``...x``、Python の ``*x``・``**x``)を含むか。
+    ``kind == "reference"`` のときは3つとも None。
+  - ``enclosing_line``: enclosing の名前を与えた関数・メソッド・クラスの定義の行(1始まり)。ファイル直下なら None。
+    Python は ``def``・``class`` の行(デコレータの行ではない)。JS/TS はその関数・クラス・メソッドの構文ノードの開始行。
+    無名の関数(lambda、名前の決まらない関数式・arrow)は enclosing と同じく透過で、外側の行のまま。
+  - 引数・値として書かれた文字列の定数(テンプレート文字列・f-string の固定部分を含む)の中身は、どこにも出さない
+    (秘密・個人の情報が入りうる)。例外は、オブジェクト・dict の計算されない鍵の名前(KeyShape.name)だけで、
+    これは引き金の条件(設定の鍵)を答えるために出す。鍵に秘密を書くコードでは鍵の名前が出る。
+  - 引数の分類の細目は ArgShape の docstring。
 - 第2版の R2 からの変更: ``import_module(".x", package=__package__)`` は ``__package__`` が自分のパッケージなので
   ``dynamic_import`` の gap に出さない(外部パッケージの読み込みではない)。``internal_imports`` の col は imports と同じ決め方
 """
@@ -174,6 +190,101 @@ class UseRecord:
     line: int
     col: int
     enclosing: str | None
+    # 契約 第5版: include_args のときだけ埋める(それ以外は None)
+    args: tuple[ArgShape, ...] | None = None
+    arg_count: int | None = None
+    has_spread_arg: bool | None = None
+    enclosing_line: int | None = None
+
+
+ARG_TYPES = (
+    "string_literal",
+    "template_literal",
+    "number_literal",
+    "boolean_literal",
+    "null_literal",
+    "identifier",
+    "member",
+    "object_literal",
+    "array_literal",
+    "function",
+    "call",
+    "spread",
+    "other",
+)
+
+
+@dataclass(frozen=True)
+class KeyShape:
+    """オブジェクト・dict の鍵1つ(契約 第5版)。
+
+    - name: 鍵の名前。JS/TS は識別子・文字列・数字の鍵(文字列は中身、数字は書かれたとおり)、Python は文字列の定数の鍵。
+      計算された鍵(JS の ``[k]``、Python の文字列の定数でない鍵)は None
+    - computed: 計算された鍵なら True
+    - value_type: 値の ARG_TYPES の語。JS の shorthand(``{ imports }``)は ``identifier``、メソッド(``{ m() {} }``、
+      getter・setter を含む)は ``function``
+    """
+
+    name: str | None
+    computed: bool
+    value_type: str
+
+
+@dataclass(frozen=True)
+class ArgShape:
+    """呼び出しの引数1つの形(契約 第5版)。値の流れは見ない(形だけ)。
+
+    並び: JS/TS は書かれた順。Python は位置引数(``*x`` を含め書かれた順)の後に、キーワード引数(``**x`` を含め
+    書かれた順)。
+
+    - position: 0 始まりの位置。Python のキーワード引数(``k=v``・``**x``)は None
+    - keyword: Python のキーワード引数の名前。``**x`` と位置引数は None。JS/TS は常に None
+    - type: ARG_TYPES の語。分類:
+        - string_literal: JS/TS の ``"x"``・``'x'``。Python の str の定数(bytes は other)
+        - template_literal: JS/TS のテンプレート文字列(式がなくても)。Python の f-string
+        - number_literal / boolean_literal / null_literal: JS/TS の数・``true``・``false``・``null``。
+          Python の int・float・complex、``True``・``False``、``None``(bool を number にしない)
+        - identifier: 名前。JS/TS の ``undefined`` も identifier(name "undefined")。``this``・``super`` は other
+        - member: 属性・添字の参照(JS/TS の ``a.b``・``a[0]``、Python の ``a.b``・``a[0]``)
+        - object_literal: JS/TS のオブジェクト、Python の dict の表示(``{...}``。dict() の呼び出しは call)
+        - array_literal: JS/TS の配列、Python の list・tuple・set の表示
+        - function: JS/TS の arrow・function 式・generator 関数の式、Python の lambda
+        - call: 呼び出し(JS/TS の ``new`` を含む)
+        - spread: JS/TS の ``...x``、Python の ``*x``(位置)・``**x``(keyword None)
+        - other: 上のどれでもない(演算、三項、await、正規表現、内包表記、class の式、bytes など)
+      JS/TS は括弧・``as``・``satisfies``・``!``・``<T>x`` を外してから分類する
+    - length: string_literal のときだけ。中身の文字数(Python は値の len、JS/TS は引用符の間のソースの文字数。
+      エスケープは展開しない)。ほかの type では None
+    - has_substitutions: template_literal のときだけ。JS/TS は ``${...}`` が1つ以上、Python は ``{...}`` の置き換えが
+      1つ以上あれば True。ほかの type では None
+    - name: identifier なら名前。member なら、識別子と ``.`` だけの連なり(``process.argv``)のときその文字列、
+      添字・呼び出し・``?.`` を含めば None。ほかの type では None
+    - keys / has_spread: object_literal のときだけ。keys は書かれた順の KeyShape、has_spread は ``...x``(Python は
+      ``**x``)を含むか(spread は keys に入れない)。ほかの type では None
+    - JS/TS のタグ付きテンプレート(`` tag`...` ``)は、テンプレート1つを position 0 の引数とみなす
+      (arg_count 1)。``new X``(括弧なし)は引数なし(args は空、arg_count 0)
+    - 呼び出しの結果への呼び出し(``_.template(s)(data)`` の2つ目)は今までどおり uses に出さない。1つ目の呼び出しの
+      args はその1つ目の引数
+    """
+
+    position: int | None
+    keyword: str | None
+    type: str
+    length: int | None = None
+    has_substitutions: bool | None = None
+    name: str | None = None
+    keys: tuple[KeyShape, ...] | None = None
+    has_spread: bool | None = None
+
+
+def arg_to_dict(arg: ArgShape) -> dict[str, Any]:
+    """ArgShape を JSON の形にする(契約 第5版)。
+
+    キーは常に position・keyword・type。type ごとに足す: string_literal → length、template_literal →
+    has_substitutions、identifier・member → name、object_literal → keys(``[{name, computed, value_type}]``)と has_spread。
+    ほかの type には足さない。
+    """
+    raise NotImplementedError
 
 
 @dataclass(frozen=True)
@@ -218,6 +329,7 @@ class ExternalUsageResult:
     internal_imports: list[InternalImportRecord] = field(default_factory=list)
     include_internal: bool = False
     schema_version: str = SCHEMA_VERSION
+    include_args: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """契約の JSON の形にする。
@@ -277,6 +389,13 @@ class ExternalUsageResult:
                 for g in gaps
             ],
         }
+        if self.include_args:
+            # 契約 第5版: 既存の8つのキーの後ろに4つ足す
+            for row, u in zip(result["uses"], uses, strict=True):
+                row["enclosing_line"] = u.enclosing_line
+                row["arg_count"] = u.arg_count
+                row["has_spread_arg"] = u.has_spread_arg
+                row["args"] = [arg_to_dict(a) for a in u.args] if u.args is not None else None
         if self.include_internal:
             result["internal_imports"] = [
                 {
@@ -338,8 +457,12 @@ def analyze_source(
     rel_path: str,
     source: str,
     packages: frozenset[str] = frozenset(),
+    include_args: bool = False,
 ) -> FileUsage:
     """1ファイルのソースを解析する純粋関数(ファイル・ネットワーク・時計に触れない)。
+
+    include_args: 真なら uses に引数の形と enclosing_line を埋める(契約 第5版。モジュールの docstring)。
+        偽なら第4版と同じ結果。
 
     Args:
         language: ``python`` / ``javascript`` / ``typescript``
@@ -378,6 +501,8 @@ def analyze_source(
     """
     if language not in LANGUAGES:
         raise ValueError(f"unsupported language: {language}")
+    if include_args:
+        raise NotImplementedError("契約 第5版(引数の形)は未実装")
     if language == "python":
         return _analyze_python(rel_path, source, packages)
     # 循環 import を避けるため、JS/TS の解析は使うときに読み込む
@@ -988,8 +1113,12 @@ class ExternalUsageUseCase:
         exclude: list[str] | None = None,
         packages: list[str] | None = None,
         include_internal: bool = False,
+        include_args: bool = False,
     ) -> ExternalUsageResult:
         """root 以下を解析する。root のファイルには書き込まない(キャッシュも作らない)。
+
+        - include_args: 真なら各ファイルを ``analyze_source(..., include_args=True)`` で解析し、
+          結果の ``include_args`` を真にする(契約 第5版)
 
         - root が存在しない・ディレクトリでない: RootNotFoundError
         - 除外: DEFAULT_EXCLUDED_DIR_NAMES のディレクトリ、pyvenv.cfg を含むディレクトリ、
@@ -1011,6 +1140,7 @@ class ExternalUsageUseCase:
             real_root=os.path.realpath(root_path),
             patterns=list(exclude or []),
             packages=frozenset(packages or []),
+            include_args=include_args,
         )
         walk.run()
         return ExternalUsageResult(
@@ -1023,6 +1153,7 @@ class ExternalUsageUseCase:
             gaps=sorted(walk.gaps, key=_gap_key),
             internal_imports=sorted(walk.internal_imports, key=_internal_import_key),
             include_internal=include_internal,
+            include_args=include_args,
         )
 
 
@@ -1042,9 +1173,15 @@ class _Walk:
     """root 以下の走査の状態。"""
 
     def __init__(
-        self, root: str, real_root: str, patterns: list[str], packages: frozenset[str]
+        self,
+        root: str,
+        real_root: str,
+        patterns: list[str],
+        packages: frozenset[str],
+        include_args: bool = False,
     ) -> None:
         self.root = root
+        self.include_args = include_args
         self.raw_real_root = real_root
         self.real_root = os.path.normcase(real_root)
         self.patterns = patterns
@@ -1169,7 +1306,7 @@ class _Walk:
         except (OSError, UnicodeDecodeError) as exc:
             self._gap(language, "unreadable", rel, f"読めない: {type(exc).__name__}")
             return
-        usage = analyze_source(language, rel, source, self.packages)
+        usage = analyze_source(language, rel, source, self.packages, include_args=self.include_args)
         self.files_scanned[language] += 1
         self.imports.extend(usage.imports)
         self.uses.extend(usage.uses)
