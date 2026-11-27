@@ -44,6 +44,7 @@ from magatama_core.application.usecases.parse_usecase import (
     ParseDirectoryUseCase,
     ParseFileUseCase,
 )
+from magatama_core.application.usecases.trace_callers_usecase import TraceCallersUseCase
 from magatama_core.domain.entities import EntityType
 from magatama_core.domain.value_objects import EntityId
 
@@ -1611,6 +1612,7 @@ def create_mcp_server(name: str = "magatama") -> MCPServer:
     change_scope_usecase = ChangeScopeUseCase(knowledge_graph=knowledge_graph)
     generate_handoff_usecase = GenerateHandoffUseCase()
     external_usage_usecase = ExternalUsageUseCase()
+    trace_callers_usecase = TraceCallersUseCase()
 
     @mcp.tool()
     def read_external_graph(path: str, mode: str = "replace") -> dict[str, Any]:
@@ -1717,6 +1719,7 @@ def create_mcp_server(name: str = "magatama") -> MCPServer:
         exclude: list[str] | None = None,
         packages: list[str] | None = None,
         include_internal: bool = False,
+        include_args: bool = False,
     ) -> dict[str, Any]:
         """Map which external packages the code under a directory imports and uses.
 
@@ -1733,8 +1736,31 @@ def create_mcp_server(name: str = "magatama") -> MCPServer:
                 exclude=exclude,
                 packages=packages,
                 include_internal=include_internal,
+                include_args=include_args,
             )
         except RootNotFoundError as exc:
+            return {"success": False, "errors": [str(exc)]}
+        return {"success": True, **result.to_dict()}
+
+    @mcp.tool()
+    def trace_callers(
+        path: str,
+        file: str,
+        function: str,
+        line: int | None = None,
+        depth: int = 3,
+    ) -> dict[str, Any]:
+        """Trace the callers of one function through a comP index, up to ``depth`` levels.
+
+        ``file`` is relative to the comP workspace ``path``; ``function`` is a name or
+        ``Scope.name``; ``line`` is the definition line (use it to disambiguate).
+        Statuses: found, no_indexed_callers, unresolved, unknown. comP records call
+        edges by name and skips ambiguous names, so no_indexed_callers does NOT prove
+        the function is never called. ``depth`` is clamped to 1..10. It never modifies files.
+        """
+        try:
+            result = trace_callers_usecase.execute(path, file, function, line=line, depth=depth)
+        except ValueError as exc:
             return {"success": False, "errors": [str(exc)]}
         return {"success": True, **result.to_dict()}
 

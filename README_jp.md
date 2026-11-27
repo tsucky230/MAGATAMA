@@ -91,7 +91,7 @@ risk が unknown なら、確認が必要な索引の状態も教えて。
 - **共有ライブラリの更新:** comP が複数ルートを索引していれば、利用側まで依存関係を追う。
 - **作業の再開:** get_entity_history と comP の session_recall で、ファイルに結び付いた過去の判断を探す。
 - **留守中の変更確認:** magatama patrol の記録を、次のセッションで読む。
-- **脆弱性スキャンの検出のふるい分け:** `magatama usage PATH --json`(MCP: analyze_external_usage)で、Python と JS/TS のコードが外部パッケージを import・呼び出す箇所と、調べ切れなかった箇所(`gaps`)を一覧にする。どこにも現れず gaps もないパッケージは「使っていない」の候補になる。comP の索引は要らない。`--internal` を付けると、PATH の中のモジュールどうしの読み込み(`internal_imports`)も出す。
+- **脆弱性スキャンの検出のふるい分け:** `magatama usage PATH --json`(MCP: analyze_external_usage)で、Python と JS/TS のコードが外部パッケージを import・呼び出す箇所と、調べ切れなかった箇所(`gaps`)を一覧にする。どこにも現れず gaps もないパッケージは「使っていない」の候補になる。comP の索引は要らない。`--internal` を付けると、PATH の中のモジュールどうしの読み込み(`internal_imports`)も出す。`--args` を付けると、呼び出しごとの引数の形(種類・オブジェクトの鍵。文字列の中身は出さない)も出す。続けて `magatama callers PATH --file F --function NAME --line N`(MCP: trace_callers)で、囲んでいる関数の呼び出し元を comP の索引でたどれる。`no_indexed_callers` は呼ばれていないことの証明ではない。
 
 必要な索引と履歴がある環境では、これらを今のツールで試せます。テストの自動選択や PR への自動注釈は今後の案で、現行機能ではありません。
 

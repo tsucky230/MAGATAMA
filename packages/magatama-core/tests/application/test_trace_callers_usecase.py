@@ -62,6 +62,7 @@ def build(
     edges=EDGES,
     metadata: dict[str, str] | None = None,
     files=FILES,
+    indexed: dict[int, int] | None = None,
 ) -> Path:
     """root に作業フォルダ(ファイルと .comp/index.db)を作る。"""
     for path, text, _ in files.values():
@@ -84,8 +85,8 @@ def build(
     )
     for fid, (path, text, language) in files.items():
         conn.execute(
-            "INSERT INTO files (id, path, hash, language) VALUES (?, ?, ?, ?)",
-            (fid, path, sha(text), language),
+            "INSERT INTO files (id, path, hash, language, last_indexed) VALUES (?, ?, ?, ?, ?)",
+            (fid, path, sha(text), language, (indexed or {}).get(fid, 0)),
         )
     for nid, fid, name, kind, line, scope, exported in nodes:
         conn.execute(
@@ -329,7 +330,177 @@ def test_line_mismatch_is_not_found_even_if_name_matches(ws: Path) -> None:
 
 
 def test_wrong_scope_is_not_found(ws: Path) -> None:
-    assert run(ws, function="Other.render", line=None)["reason"] == "not_found"
+    data = run(ws, function="Other.render", line=None)
+    assert data["reason"] == "not_found"
+    # candidates は名前だけで集める(scope・line では絞らない)。kind が対象外の n9 は入らない
+    assert [c["id"] for c in data["candidates"]] == ["n1", "n2"]
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"depth": "3"},
+        {"depth": None},
+        {"depth": True},
+        {"line": "1"},
+        {"line": 1.0},
+        {"line": False},
+    ],
+)
+def test_wrong_types_raise(ws: Path, kwargs: dict) -> None:
+    with pytest.raises(ValueError):
+        TraceCallersUseCase().execute(ws, "src/lib.py", "render", **kwargs)
+
+
+def test_version_is_checked_before_reading_files(tmp_path: Path) -> None:
+    (tmp_path / ".comp").mkdir()
+    conn = sqlite3.connect(tmp_path / ".comp" / "index.db")
+    conn.executescript(
+        """
+        CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT NOT NULL);
+        CREATE TABLE nodes (id INTEGER PRIMARY KEY);
+        CREATE TABLE edges (from_id INTEGER, to_id INTEGER, kind TEXT);
+        CREATE TABLE metadata (key TEXT PRIMARY KEY, value TEXT);
+        INSERT INTO metadata VALUES ('schema_version', '2');
+        """
+    )
+    conn.commit()
+    conn.close()
+    data = run(tmp_path)
+    assert (data["status"], data["reason"]) == ("unknown", "unsupported_index_version")
+
+
+# ---------------------------------------------------------------- コンストラクタ(生成の辺はクラスに入る)
+
+CTOR_FILES = {
+    1: ("src/bench.py", "class Benchmark:\n    def __init__(self):\n        pass\n", "python"),
+    2: ("src/run.py", "def main():\n    return Benchmark()\n", "python"),
+    3: (
+        "web/k.js",
+        "class K {\n  constructor() {}\n}\nfunction mk() { return new K(); }\n",
+        "javascript",
+    ),
+}
+CTOR_NODES = [
+    (1, 1, "Benchmark", "class", 1, None, 0),
+    (2, 1, "__init__", "function", 2, "Benchmark", 0),
+    (3, 2, "main", "function", 1, None, 0),
+    (4, 3, "K", "class", 1, None, 1),
+    (5, 3, "constructor", "method", 2, "K", 0),
+    (6, 3, "mk", "function", 4, None, 0),
+]
+CTOR_EDGES = [(3, 1, "function_call"), (6, 4, "function_call")]
+
+
+@pytest.mark.parametrize(
+    "file, function, line, start_id, class_id, caller_id",
+    [
+        ("src/bench.py", "__init__", 2, "n2", "n1", "n3"),
+        ("src/bench.py", "Benchmark.__init__", None, "n2", "n1", "n3"),
+        ("web/k.js", "constructor", 2, "n5", "n4", "n6"),
+    ],
+)
+def test_constructor_follows_instantiation_edges(
+    tmp_path: Path, file: str, function: str, line, start_id: str, class_id: str, caller_id: str
+) -> None:
+    ws = build(tmp_path / "ws", nodes=CTOR_NODES, edges=CTOR_EDGES, files=CTOR_FILES)
+    data = run(ws, file=file, function=function, line=line)
+    assert data["status"] == "found"
+    assert data["start"]["id"] == start_id
+    assert data["constructor_of"]["id"] == class_id
+    assert data["constructor_of"]["kind"] == "class"
+    assert node_rows(data) == [(caller_id, 1)]
+    assert edge_rows(data) == [(caller_id, class_id, "function_call")]
+
+
+def test_non_constructor_method_has_no_constructor_of(ws: Path) -> None:
+    data = run(ws, function="View.render", line=None)
+    assert data["constructor_of"] is None
+
+
+# ---------------------------------------------------------------- 索引し直しで消えた辺の可能性(possibly_missing)
+
+PM_FILES = {
+    1: ("src/lib.py", "def parse(s):\n    return s\n\n\ndef unused():\n    pass\n", "python"),
+    2: ("src/app.py", "from lib import parse\n\ndef main():\n    return parse('x')\n", "python"),
+    3: ("web/x.js", "export function boot() {}\n", "javascript"),
+    4: ("docs/notes.md", "parse is used by main\n", "markdown"),
+}
+PM_NODES = [
+    (1, 1, "parse", "function", 1, None, 0),
+    (2, 1, "unused", "function", 5, None, 0),
+    (3, 2, "main", "function", 3, None, 0),
+    (4, 3, "boot", "function", 1, None, 1),
+]
+# lib.py(2)を app.py(1)・x.js・notes.md(1)より後に索引し直した状態
+PM_INDEXED = {1: 200, 2: 100, 3: 100, 4: 100}
+
+
+def run_parse(ws: Path) -> dict:
+    return run(ws, function="parse", line=None)
+
+
+def test_older_file_mentioning_the_name_without_edges_is_possibly_missing(tmp_path: Path) -> None:
+    ws = build(tmp_path / "ws", nodes=PM_NODES, edges=[], files=PM_FILES, indexed=PM_INDEXED)
+    data = run_parse(ws)
+    assert (data["status"], data["reason"]) == ("unknown", "possibly_missing_edges")
+    # x.js は名前を含まず、notes.md はコードの言語でない
+    assert data["possibly_missing"] == ["src/app.py"]
+    assert data["start"]["id"] == "n1"
+    assert data["limitations"] == []
+
+
+def test_older_file_with_any_edge_into_the_file_was_re_resolved(tmp_path: Path) -> None:
+    ws = build(
+        tmp_path / "ws",
+        nodes=PM_NODES,
+        edges=[(3, 2, "function_call")],
+        files=PM_FILES,
+        indexed=PM_INDEXED,
+    )
+    data = run_parse(ws)
+    assert (data["status"], data["possibly_missing"]) == ("no_indexed_callers", [])
+
+
+@pytest.mark.parametrize("app_indexed", [200, 300])
+def test_file_indexed_at_or_after_the_start_file_is_not_suspect(
+    tmp_path: Path, app_indexed: int
+) -> None:
+    indexed = {**PM_INDEXED, 2: app_indexed}
+    ws = build(tmp_path / "ws", nodes=PM_NODES, edges=[], files=PM_FILES, indexed=indexed)
+    data = run_parse(ws)
+    assert (data["status"], data["possibly_missing"]) == ("no_indexed_callers", [])
+
+
+def test_name_must_appear_as_a_word(tmp_path: Path) -> None:
+    files = {**PM_FILES, 2: ("src/app.py", "parser = 1\nreparse_all = 2\n", "python")}
+    ws = build(tmp_path / "ws", nodes=PM_NODES, edges=[], files=files, indexed=PM_INDEXED)
+    assert run_parse(ws)["possibly_missing"] == []
+
+
+def test_unreadable_older_file_counts_as_possibly_missing(tmp_path: Path) -> None:
+    files = {**PM_FILES, 2: ("src/app.py", "x = 1\n", "python")}
+    ws = build(tmp_path / "ws", nodes=PM_NODES, edges=[], files=files, indexed=PM_INDEXED)
+    (ws / "src" / "app.py").unlink()
+    data = run_parse(ws)
+    assert (data["reason"], data["possibly_missing"]) == ("possibly_missing_edges", ["src/app.py"])
+
+
+def test_found_keeps_status_but_warns_about_possibly_missing(tmp_path: Path) -> None:
+    indexed = {**PM_INDEXED, 3: 300}  # x.js は lib.py より後に索引され、boot → parse の辺がある
+    ws = build(
+        tmp_path / "ws",
+        nodes=PM_NODES,
+        edges=[(4, 1, "function_call")],
+        files=PM_FILES,
+        indexed=indexed,
+    )
+    data = run_parse(ws)
+    assert data["status"] == "found"
+    assert node_rows(data) == [("n4", 1)]
+    assert data["possibly_missing"] == ["src/app.py"]
+    assert data["warnings"]
+    assert data["limitations"] == list(LIMITATIONS)
 
 
 @pytest.mark.parametrize("function", ["a.b.c", "View.", ".render"])
@@ -449,6 +620,8 @@ def test_to_dict_keys(ws: Path) -> None:
         "warnings",
         "errors",
         "db_path",
+        "constructor_of",
+        "possibly_missing",
     ]
 
 

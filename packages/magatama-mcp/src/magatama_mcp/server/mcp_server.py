@@ -25,6 +25,7 @@ from magatama_core.application.usecases.parse_usecase import (
     ParseDirectoryUseCase,
     ParseFileUseCase,
 )
+from magatama_core.application.usecases.trace_callers_usecase import TraceCallersUseCase
 from magatama_core.domain.entities import Entity, EntityType
 from magatama_core.infrastructure.parsers import (
     CParser,
@@ -184,6 +185,7 @@ class MagatamaMcpServer:
         self._change_scope_usecase = ChangeScopeUseCase(knowledge_graph=self._knowledge_graph)
         self._generate_handoff_usecase = GenerateHandoffUseCase()
         self._external_usage_usecase = ExternalUsageUseCase()
+        self._trace_callers_usecase = TraceCallersUseCase()
 
         # Register tool handlers
         self._tool_handlers: dict[str, Callable[..., Awaitable[dict[str, Any]]]] = {
@@ -200,6 +202,7 @@ class MagatamaMcpServer:
             "get_entity_history": self._handle_get_entity_history,
             "analyze_change_scope": self._handle_analyze_change_scope,
             "analyze_external_usage": self._handle_analyze_external_usage,
+            "trace_callers": self._handle_trace_callers,
             "generate_handoff": self._handle_generate_handoff,
             "get_external_graph_info": self._handle_get_external_graph_info,
         }
@@ -487,8 +490,36 @@ class MagatamaMcpServer:
                             "description": "Include imports between modules inside path",
                             "default": False,
                         },
+                        "include_args": {
+                            "type": "boolean",
+                            "description": "Include the shape of call arguments for each use",
+                            "default": False,
+                        },
                     },
                     "required": ["path"],
+                },
+            ),
+            Tool(
+                name="trace_callers",
+                description=(
+                    "Trace the callers of one function through a comP index, up to depth "
+                    "levels. Read-only. no_indexed_callers means comP recorded no callers "
+                    "(it skips ambiguous names); it does not prove the function is never called"
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "comP workspace root"},
+                        "file": {"type": "string", "description": "File path relative to path"},
+                        "function": {"type": "string", "description": "Name or Scope.name"},
+                        "line": {"type": "integer", "description": "Definition line"},
+                        "depth": {
+                            "type": "integer",
+                            "description": "Levels to trace (1-10)",
+                            "default": 3,
+                        },
+                    },
+                    "required": ["path", "file", "function"],
                 },
             ),
             Tool(
@@ -871,6 +902,7 @@ class MagatamaMcpServer:
         exclude: list[str] | None = None,
         packages: list[str] | None = None,
         include_internal: bool = False,
+        include_args: bool = False,
     ) -> dict[str, Any]:
         """Map external package usage under a directory (read-only)."""
         try:
@@ -879,8 +911,26 @@ class MagatamaMcpServer:
                 exclude=exclude,
                 packages=packages,
                 include_internal=include_internal,
+                include_args=include_args,
             )
         except RootNotFoundError as exc:
+            return {"success": False, "errors": [str(exc)]}
+        return {"success": True, **result.to_dict()}
+
+    async def _handle_trace_callers(
+        self,
+        path: str,
+        file: str,
+        function: str,
+        line: int | None = None,
+        depth: int = 3,
+    ) -> dict[str, Any]:
+        """Trace callers of a function through a comP index (read-only)."""
+        try:
+            result = self._trace_callers_usecase.execute(
+                path, file, function, line=line, depth=depth
+            )
+        except ValueError as exc:
             return {"success": False, "errors": [str(exc)]}
         return {"success": True, **result.to_dict()}
 

@@ -1,14 +1,14 @@
 {
-  "commit": "215998074448499209b54fb1c33f38b54a4e2858",
+  "commit": "b8de653bc6184d5fee94322a88954f9ffb1fc461",
   "files": {
-    "packages/magatama-core/tests/application/test_external_usage_round5.py": "4512532babc69656721734dfd894d6ea3436d20c6dedf585f384f51d2e97fe1a",
-    "packages/magatama-core/tests/application/test_trace_callers_usecase.py": "8a1894750171cafda2a546e5f5cea83bf66d115faabaa14d24eb1bc53a466e34",
+    "packages/magatama-core/tests/application/test_external_usage_round5.py": "8b9fa20850aad69d844025ce93a6a41c14aef014dc72f0f52c26a4244321dee6",
+    "packages/magatama-core/tests/application/test_trace_callers_usecase.py": "84ea4c80a569654c8dac7e85de4f5adc28e1920a59a9e32b0d7add917d7203a4",
     "packages/magatama-mcp/tests/test_external_usage_tools.py": "b6596f01980a98ce54847b7f5567d63c078810919c43a2106daf5c94629c0183",
     "packages/magatama-mcp/tests/test_external_usage_tools_internal.py": "453b0475091c009ac7784eb468f06aa77a33370659817e0c1f10096b1151d344",
     "packages/magatama-mcp/tests/test_round5_tools.py": "f945562e70799859c3b9631f9a616bbcefd0baf1d077ff9997b4b85bda77b603",
     "pyproject.toml": "086c164a95b082d7230da21408d61134e915b74de485f9e8808453bc6fa1739f"
   },
-  "frozen_at": "2026-11-27T22:49:32Z",
+  "frozen_at": "2026-11-27T23:18:02Z",
   "history": [
     {
       "approved_by": null,
@@ -45,12 +45,48 @@
       },
       "note": "ruff format だけ(内容の変更なし)",
       "request": "R2-ruff-format"
+    },
+    {
+      "approved_by": "claude-main",
+      "at": "2026-11-27T22:57:14Z",
+      "commit": "b8de653bc6184d5fee94322a88954f9ffb1fc461",
+      "metrics": {
+        "asserts": 195,
+        "skip_markers": 0,
+        "test_functions": 83
+      },
+      "note": "計算された名前のメソッドの鍵(差分の読み直しで見つけた取りこぼし)の行を足す",
+      "request": "R3-computed-method-key"
+    },
+    {
+      "approved_by": "claude-main",
+      "at": "2026-11-27T23:02:43Z",
+      "commit": "b8de653bc6184d5fee94322a88954f9ffb1fc461",
+      "metrics": {
+        "asserts": 195,
+        "skip_markers": 0,
+        "test_functions": 83
+      },
+      "note": "ruff format だけ",
+      "request": "R4-ruff-format"
+    },
+    {
+      "approved_by": "claude-main",
+      "at": "2026-11-27T23:18:02Z",
+      "commit": "b8de653bc6184d5fee94322a88954f9ffb1fc461",
+      "metrics": {
+        "asserts": 218,
+        "skip_markers": 0,
+        "test_functions": 93
+      },
+      "note": "reviewer の指摘: possibly_missing・コンストラクタ・型の検査・判定の順・not_found の candidates・括弧の中のコメント",
+      "request": "R5-reviewer-findings"
     }
   ],
   "metrics": {
-    "asserts": 195,
+    "asserts": 218,
     "skip_markers": 0,
-    "test_functions": 83
+    "test_functions": 93
   },
   "paths": [
     "packages/magatama-core/tests/application/test_external_usage_round5.py",

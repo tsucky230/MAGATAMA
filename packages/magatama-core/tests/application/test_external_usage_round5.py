@@ -75,6 +75,8 @@ JS_SINGLE = [
     ("undefined", arg("identifier", name="undefined")),
     ("opts", arg("identifier", name="opts")),
     ("(opts)", arg("identifier", name="opts")),  # 括弧は外す
+    ('( /*c*/ "abc")', arg("string_literal", length=3)),  # 括弧の中のコメントは飛ばす
+    ("/*c*/ opts", arg("identifier", name="opts")),
     ("process.argv", arg("member", name="process.argv")),
     ("a.b.c", arg("member", name="a.b.c")),
     ("a[0]", arg("member", name=None)),
@@ -94,6 +96,14 @@ JS_SINGLE = [
     ("/re/g", arg("other")),
     ("class {}", arg("other")),
     ("{}", arg("object_literal", keys=[], has_spread=False)),
+    (
+        '{ [k]() {}, ["s"]: 1 }',
+        arg(
+            "object_literal",
+            keys=[key(None, "function", computed=True), key(None, "number_literal", computed=True)],
+            has_spread=False,
+        ),
+    ),
     ("{ imports }", arg("object_literal", keys=[key("imports", "identifier")], has_spread=False)),
     (
         '{ "a-b": 1, [k]: "s", 7: x, m() {}, get g() { return 1; }, v: () => 0, ...rest }',

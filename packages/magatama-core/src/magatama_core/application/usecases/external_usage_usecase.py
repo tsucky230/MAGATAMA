@@ -284,7 +284,24 @@ def arg_to_dict(arg: ArgShape) -> dict[str, Any]:
     has_substitutions、identifier・member → name、object_literal → keys(``[{name, computed, value_type}]``)と has_spread。
     ほかの type には足さない。
     """
-    raise NotImplementedError
+    result: dict[str, Any] = {
+        "position": arg.position,
+        "keyword": arg.keyword,
+        "type": arg.type,
+    }
+    if arg.type == "string_literal":
+        result["length"] = arg.length
+    elif arg.type == "template_literal":
+        result["has_substitutions"] = arg.has_substitutions
+    elif arg.type in ("identifier", "member"):
+        result["name"] = arg.name
+    elif arg.type == "object_literal":
+        result["keys"] = [
+            {"name": key.name, "computed": key.computed, "value_type": key.value_type}
+            for key in arg.keys or ()
+        ]
+        result["has_spread"] = arg.has_spread
+    return result
 
 
 @dataclass(frozen=True)
@@ -501,14 +518,12 @@ def analyze_source(
     """
     if language not in LANGUAGES:
         raise ValueError(f"unsupported language: {language}")
-    if include_args:
-        raise NotImplementedError("契約 第5版(引数の形)は未実装")
     if language == "python":
-        return _analyze_python(rel_path, source, packages)
+        return _analyze_python(rel_path, source, packages, include_args)
     # 循環 import を避けるため、JS/TS の解析は使うときに読み込む
     from magatama_core.application.usecases.external_usage_js import analyze_js
 
-    return analyze_js(language, rel_path, source, packages)
+    return analyze_js(language, rel_path, source, packages, include_args)
 
 
 # ---------------------------------------------------------------- 共通の補助
@@ -608,6 +623,7 @@ class _PyScope:
 
 class _PyState(NamedTuple):
     enclosing: str | None
+    enclosing_line: int | None
     in_func: bool
     cond: bool
     type_only: bool
@@ -615,9 +631,12 @@ class _PyState(NamedTuple):
 
 
 class _PyAnalyzer:
-    def __init__(self, rel_path: str, source: str, packages: frozenset[str]) -> None:
+    def __init__(
+        self, rel_path: str, source: str, packages: frozenset[str], include_args: bool = False
+    ) -> None:
         self.file = rel_path
         self.packages = packages
+        self.include_args = include_args
         self.stub = rel_path.lower().endswith(".pyi")
         # ast の行は \n・\r\n・\r で数える
         self.lines = re.split(r"\r\n|\r|\n", source)
@@ -819,7 +838,7 @@ class _PyAnalyzer:
             isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names) for n in tree.body
         )
         self._scan_refs(tree)
-        state = _PyState(None, False, False, False, module_scope)
+        state = _PyState(None, None, False, False, False, module_scope)
         for child in ast.iter_child_nodes(tree):
             self._visit(child, state)
         return self.usage
@@ -905,7 +924,9 @@ class _PyAnalyzer:
 
     def _v_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef, st: _PyState) -> None:
         scope = self.scope_of.get(id(node), st.scope)
-        inner = st._replace(enclosing=node.name, in_func=True, scope=scope)
+        inner = st._replace(
+            enclosing=node.name, enclosing_line=self._line(node), in_func=True, scope=scope
+        )
         self._visit_fields(node, st, inner)
 
     _v_AsyncFunctionDef = _v_FunctionDef
@@ -916,7 +937,11 @@ class _PyAnalyzer:
         self._visit(node.body, inner)
 
     def _v_ClassDef(self, node: ast.ClassDef, st: _PyState) -> None:
-        self._visit_fields(node, st, st._replace(enclosing=node.name, in_func=True))
+        self._visit_fields(
+            node,
+            st,
+            st._replace(enclosing=node.name, enclosing_line=self._line(node), in_func=True),
+        )
 
     def _is_type_checking(self, test: ast.expr) -> bool:
         if isinstance(test, ast.Name):
@@ -952,7 +977,104 @@ class _PyAnalyzer:
         root, attrs = chain
         return [".".join([q, *attrs]) for q, _ in self.bindings.get(root, [])]
 
-    def _use(self, kind: str, name: str, node: ast.AST, st: _PyState) -> None:
+    @staticmethod
+    def _member_name(node: ast.AST) -> str | None:
+        parts: list[str] = []
+        while isinstance(node, ast.Attribute):
+            parts.append(node.attr)
+            node = node.value
+        if isinstance(node, ast.Name):
+            return ".".join([node.id, *reversed(parts)])
+        return None
+
+    def _arg_type(self, node: ast.AST) -> str:
+        if isinstance(node, ast.Starred):
+            return "spread"
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, str):
+                return "string_literal"
+            if isinstance(node.value, bool):
+                return "boolean_literal"
+            if node.value is None:
+                return "null_literal"
+            if isinstance(node.value, (int, float, complex)):
+                return "number_literal"
+            return "other"
+        if isinstance(node, ast.JoinedStr):
+            return "template_literal"
+        if isinstance(node, ast.Name):
+            return "identifier"
+        if isinstance(node, (ast.Attribute, ast.Subscript)):
+            return "member"
+        if isinstance(node, ast.Dict):
+            return "object_literal"
+        if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+            return "array_literal"
+        if isinstance(node, ast.Lambda):
+            return "function"
+        if isinstance(node, ast.Call):
+            return "call"
+        return "other"
+
+    def _arg_shape(self, node: ast.AST, position: int | None, keyword: str | None) -> ArgShape:
+        arg_type = self._arg_type(node)
+        if arg_type == "string_literal":
+            assert isinstance(node, ast.Constant) and isinstance(node.value, str)
+            return ArgShape(position, keyword, arg_type, length=len(node.value))
+        if arg_type == "template_literal":
+            assert isinstance(node, ast.JoinedStr)
+            substitutions = any(isinstance(value, ast.FormattedValue) for value in node.values)
+            return ArgShape(position, keyword, arg_type, has_substitutions=substitutions)
+        if arg_type == "identifier":
+            assert isinstance(node, ast.Name)
+            return ArgShape(position, keyword, arg_type, name=node.id)
+        if arg_type == "member":
+            return ArgShape(position, keyword, arg_type, name=self._member_name(node))
+        if arg_type == "object_literal":
+            assert isinstance(node, ast.Dict)
+            keys = []
+            for key, value in zip(node.keys, node.values, strict=True):
+                if key is None:
+                    continue
+                name = (
+                    key.value
+                    if isinstance(key, ast.Constant) and isinstance(key.value, str)
+                    else None
+                )
+                keys.append(KeyShape(name, name is None, self._arg_type(value)))
+            return ArgShape(
+                position,
+                keyword,
+                arg_type,
+                keys=tuple(keys),
+                has_spread=any(key is None for key in node.keys),
+            )
+        return ArgShape(position, keyword, arg_type)
+
+    def _call_shapes(self, node: ast.Call) -> tuple[tuple[ArgShape, ...], bool]:
+        shapes = [self._arg_shape(arg, index, None) for index, arg in enumerate(node.args)]
+        shapes.extend(
+            self._arg_shape(kw.value, None, kw.arg)
+            if kw.arg is not None
+            else ArgShape(None, None, "spread")
+            for kw in node.keywords
+        )
+        return tuple(shapes), any(shape.type == "spread" for shape in shapes)
+
+    def _use(
+        self,
+        kind: str,
+        name: str,
+        node: ast.AST,
+        st: _PyState,
+        call: ast.Call | None = None,
+    ) -> None:
+        args = None
+        spread = None
+        count = None
+        if self.include_args and kind == "call" and call is not None:
+            args, spread = self._call_shapes(call)
+            count = len(args)
         self.usage.uses.append(
             UseRecord(
                 "python",
@@ -963,6 +1085,10 @@ class _PyAnalyzer:
                 self._line(node),
                 self._col(node),
                 st.enclosing,
+                args,
+                count,
+                spread,
+                st.enclosing_line if self.include_args else None,
             )
         )
 
@@ -990,7 +1116,7 @@ class _PyAnalyzer:
             self._children(node, st)
             return
         for name in qualified:
-            self._use("call", name, node.func, st)
+            self._use("call", name, node.func, st, node)
         for child in [*node.args, *node.keywords]:
             self._visit(child, st)
 
@@ -1089,7 +1215,9 @@ class _PyAnalyzer:
             )
 
 
-def _analyze_python(rel_path: str, source: str, packages: frozenset[str]) -> FileUsage:
+def _analyze_python(
+    rel_path: str, source: str, packages: frozenset[str], include_args: bool = False
+) -> FileUsage:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -1099,7 +1227,7 @@ def _analyze_python(rel_path: str, source: str, packages: frozenset[str]) -> Fil
     except (ValueError, RecursionError, MemoryError) as exc:
         return parse_failure("python", rel_path, None, f"解析できない: {type(exc).__name__}")
     try:
-        return _PyAnalyzer(rel_path, source, packages).run(tree)
+        return _PyAnalyzer(rel_path, source, packages, include_args).run(tree)
     except Exception as exc:  # 解析器の不具合でも、黙って落とさず gap にする
         return parse_failure("python", rel_path, None, f"解析中の内部エラー: {type(exc).__name__}")
 

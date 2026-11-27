@@ -128,12 +128,14 @@ def parse(
 )
 @click.option("--json", "as_json", is_flag=True, help="Print the full result as JSON")
 @click.option("--internal", is_flag=True, help="Include imports between modules inside PATH")
+@click.option("--args", "args", is_flag=True, help="Include the shape of call arguments")
 def usage(
     path: str,
     exclude: tuple[str, ...],
     packages: tuple[str, ...],
     as_json: bool,
     internal: bool,
+    args: bool,
 ) -> None:
     """Map which external packages the code under PATH uses.
 
@@ -153,6 +155,7 @@ def usage(
             exclude=list(exclude),
             packages=list(packages),
             include_internal=internal,
+            include_args=args,
         )
         # 標準出力は完成した結果だけにするため、出力の文字列も先に作る
         data = result.to_dict()
@@ -184,6 +187,69 @@ def usage(
     for gap in data["gaps"]:
         where = f"{gap['file']}:{gap['line']}" if gap["line"] else gap["file"]
         console.print(f"  gap {gap['kind']}  {where}", markup=False, highlight=False)
+
+
+@cli.command()
+@click.argument("path", type=click.Path(exists=True))
+@click.option("--file", "file", required=True, help="File path relative to the comP workspace")
+@click.option("--function", "function", required=True, help="Function name, or Scope.name")
+@click.option("--line", type=int, default=None, help="Definition line of the function")
+@click.option("--depth", type=int, default=3, show_default=True, help="Levels to trace (1-10)")
+@click.option("--json", "as_json", is_flag=True, help="Print the full result as JSON")
+def callers(
+    path: str,
+    file: str,
+    function: str,
+    line: int | None,
+    depth: int,
+    as_json: bool,
+) -> None:
+    """Trace the callers of a function using the comP index under PATH.
+
+    Exit code 0 whatever the status; 2 if FILE or FUNCTION is empty; 1 on an
+    unexpected error. no_indexed_callers does not prove the function is never called.
+    """
+    import json
+
+    from magatama_core.application.usecases.trace_callers_usecase import TraceCallersUseCase
+
+    try:
+        data = TraceCallersUseCase().execute(path, file, function, line=line, depth=depth).to_dict()
+        text = json.dumps(data, ensure_ascii=False)
+    except ValueError as exc:
+        click.echo(f"Error: {exc}", err=True)
+        raise SystemExit(2) from exc
+    except Exception as exc:
+        click.echo(f"Error: {type(exc).__name__}: {exc}", err=True)
+        raise SystemExit(1) from exc
+
+    if as_json:
+        click.echo(text)
+        return
+
+    status = data["status"] + (f" ({data['reason']})" if data["reason"] else "")
+    console.print(f"status: {status}", markup=False, highlight=False)
+    start = data["start"]
+    if start:
+        scope = f"{start['scope']}." if start["scope"] else ""
+        console.print(
+            f"start: {scope}{start['name']}  {start['file']}:{start['line']}",
+            markup=False,
+            highlight=False,
+        )
+    for message in data["errors"]:
+        console.print(f"  {message}", markup=False, highlight=False)
+    for node in data["nodes"]:
+        scope = f"{node['scope']}." if node["scope"] else ""
+        stale = "  (stale)" if node["stale"] else ""
+        console.print(
+            f"  depth {node['depth']}  {scope}{node['name']} ({node['kind']})  "
+            f"{node['file']}:{node['line']}{stale}",
+            markup=False,
+            highlight=False,
+        )
+    if data["truncated"]:
+        console.print("  (more callers beyond --depth)", markup=False, highlight=False)
 
 
 @cli.command()

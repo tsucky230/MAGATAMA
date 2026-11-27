@@ -16,11 +16,13 @@ import tree_sitter_typescript
 from tree_sitter import Language, Node, Parser
 
 from magatama_core.application.usecases.external_usage_usecase import (
+    ArgShape,
     FileUsage,
     GapRecord,
     ImportName,
     ImportRecord,
     InternalImportRecord,
+    KeyShape,
     UseRecord,
     is_relative_spec,
     package_top,
@@ -201,15 +203,24 @@ class _Scope:
 class _State(NamedTuple):
     scope: _Scope
     enclosing: str | None
+    enclosing_line: int | None
     in_func: bool
     cond: bool
 
 
 class _JsAnalyzer:
-    def __init__(self, language: str, rel_path: str, source: str, packages: frozenset[str]) -> None:
+    def __init__(
+        self,
+        language: str,
+        rel_path: str,
+        source: str,
+        packages: frozenset[str],
+        include_args: bool = False,
+    ) -> None:
         self.language = language
         self.file = rel_path
         self.packages = packages
+        self.include_args = include_args
         lowered = rel_path.lower()
         self.declaration_file = lowered.endswith((".d.ts", ".d.mts", ".d.cts"))
         self.src = source.encode("utf-8", "replace")
@@ -421,14 +432,19 @@ class _JsAnalyzer:
         kind = node.type
         child_state = st
         if kind in _FUNCTION_TYPES:
+            name = self._function_name(node)
             child_state = st._replace(
                 scope=self.scope_of.get(node.id, st.scope),
-                enclosing=self._function_name(node) or st.enclosing,
+                enclosing=name or st.enclosing,
+                enclosing_line=self._line(node) if name else st.enclosing_line,
                 in_func=True,
             )
         elif kind in _CLASS_TYPES:
+            name = _text(node.child_by_field_name("name")) or None
             child_state = st._replace(
-                enclosing=_text(node.child_by_field_name("name")) or st.enclosing, in_func=True
+                enclosing=name or st.enclosing,
+                enclosing_line=self._line(node) if name else st.enclosing_line,
+                in_func=True,
             )
         elif kind in _CONDITIONAL_TYPES:
             child_state = st._replace(cond=True)
@@ -791,7 +807,131 @@ class _JsAnalyzer:
         root, props = chain
         return [(".".join([q, *props]), top) for q, _, top in self.bindings.get(root, [])]
 
-    def _use(self, kind: str, name: str, top: str, node: Node, st: _State) -> None:
+    @staticmethod
+    def _shape_node(node: Node) -> Node:
+        while node.type in _WRAPPERS and node.named_children:
+            expression = node.child_by_field_name("expression")
+            if expression is not None:
+                node = expression
+            elif node.type == "type_assertion":
+                node = node.named_children[-1]
+            else:
+                inner = [c for c in node.named_children if c.type != "comment"]
+                if not inner:
+                    break
+                node = inner[0]
+        return node
+
+    def _shape_type(self, node: Node) -> str:
+        node = self._shape_node(node)
+        kind = node.type
+        if kind == "spread_element":
+            return "spread"
+        if kind == "string":
+            return "string_literal"
+        if kind == "template_string":
+            return "template_literal"
+        if kind == "number":
+            return "number_literal"
+        if kind in ("true", "false"):
+            return "boolean_literal"
+        if kind == "null":
+            return "null_literal"
+        if kind in ("identifier", "undefined"):
+            return "identifier"
+        if kind in ("member_expression", "subscript_expression"):
+            return "member"
+        if kind == "object":
+            return "object_literal"
+        if kind == "array":
+            return "array_literal"
+        if kind in _FUNCTION_TYPES:
+            return "function"
+        if kind in ("call_expression", "new_expression"):
+            return "call"
+        return "other"
+
+    def _object_shape(self, node: Node) -> tuple[tuple[KeyShape, ...], bool]:
+        keys = []
+        spread = False
+        for child in node.named_children:
+            if child.type == "spread_element":
+                spread = True
+                continue
+            if child.type in (
+                "shorthand_property_identifier",
+                "shorthand_property_identifier_pattern",
+            ):
+                keys.append(KeyShape(_text(child), False, "identifier"))
+                continue
+            if child.type in _FUNCTION_TYPES:
+                key = child.child_by_field_name("name")
+                if key is None or key.type == "computed_property_name":
+                    keys.append(KeyShape(None, True, "function"))
+                else:
+                    name = _string_value(key) if key.type == "string" else _text(key)
+                    keys.append(KeyShape(name or None, False, "function"))
+                continue
+            if child.type != "pair":
+                continue
+            key = child.child_by_field_name("key")
+            value = child.child_by_field_name("value")
+            computed = key is None or key.type == "computed_property_name"
+            name = None
+            if key is not None and not computed:
+                if key.type == "string":
+                    name = _string_value(key)
+                elif key.type in ("property_identifier", "identifier", "number"):
+                    name = _text(key)
+            keys.append(KeyShape(name, computed, self._shape_type(value) if value else "other"))
+        return tuple(keys), spread
+
+    def _arg_shape(self, node: Node, position: int) -> ArgShape:
+        node = self._shape_node(node)
+        arg_type = self._shape_type(node)
+        if arg_type == "string_literal":
+            raw = _text(node)
+            return ArgShape(position, None, arg_type, length=len(raw[1:-1]))
+        if arg_type == "template_literal":
+            substitutions = any(c.type == "template_substitution" for c in node.children)
+            return ArgShape(position, None, arg_type, has_substitutions=substitutions)
+        if arg_type == "identifier":
+            return ArgShape(position, None, arg_type, name=_text(node))
+        if arg_type == "member":
+            raw = _text(node)
+            simple = re.fullmatch(r"[$A-Za-z_][$\w]*(?:\.[$A-Za-z_][$\w]*)*", raw)
+            return ArgShape(position, None, arg_type, name=raw if simple else None)
+        if arg_type == "object_literal":
+            keys, spread = self._object_shape(node)
+            return ArgShape(position, None, arg_type, keys=keys, has_spread=spread)
+        return ArgShape(position, None, arg_type)
+
+    def _call_shapes(self, node: Node) -> tuple[tuple[ArgShape, ...], bool]:
+        arguments = node.child_by_field_name("arguments")
+        if arguments is None:
+            nodes: list[Node] = []
+        elif arguments.type == "template_string":
+            nodes = [arguments]
+        else:
+            nodes = [child for child in arguments.named_children if child.type != "comment"]
+        shapes = tuple(self._arg_shape(arg, index) for index, arg in enumerate(nodes))
+        return shapes, any(shape.type == "spread" for shape in shapes)
+
+    def _use(
+        self,
+        kind: str,
+        name: str,
+        top: str,
+        node: Node,
+        st: _State,
+        call: Node | None = None,
+    ) -> None:
+        args = None
+        spread = None
+        count = None
+        if self.include_args and kind == "call" and call is not None:
+            args, spread = self._call_shapes(call)
+            count = len(args)
         self.usage.uses.append(
             UseRecord(
                 self.language,
@@ -802,6 +942,10 @@ class _JsAnalyzer:
                 self._line(node),
                 self._col(node),
                 st.enclosing,
+                args,
+                count,
+                spread,
+                st.enclosing_line if self.include_args else None,
             )
         )
 
@@ -888,7 +1032,7 @@ class _JsAnalyzer:
         if not qualified:
             return True
         for name, top in qualified:
-            self._use("call", name, top, function, st)
+            self._use("call", name, top, function, st, node)
         # 呼び出しの先の連なりは1件にまとめたので、引数だけを続けて走査する
         for child in node.children:
             if child.type in ("arguments", "type_arguments"):
@@ -1055,7 +1199,7 @@ class _JsAnalyzer:
     def run(self, root: Node) -> FileUsage:
         self._scan_names(root)
         scope = self.collect(root)
-        start = _State(scope, None, False, False)
+        start = _State(scope, None, None, False, False)
         self._walk(root, start, self._imports_visit)
         self._walk(root, start, self._uses_visit)
         return self.usage
@@ -1072,13 +1216,19 @@ def _first_error_line(root: Node) -> int | None:
     return None
 
 
-def analyze_js(language: str, rel_path: str, source: str, packages: frozenset[str]) -> FileUsage:
+def analyze_js(
+    language: str,
+    rel_path: str,
+    source: str,
+    packages: frozenset[str],
+    include_args: bool = False,
+) -> FileUsage:
     """JavaScript/TypeScript 1ファイルの解析(``analyze_source`` から呼ばれる)。"""
     kind = "javascript"
     if language == "typescript":
         kind = "tsx" if rel_path.lower().endswith(".tsx") else "typescript"
     try:
-        analyzer = _JsAnalyzer(language, rel_path, source, packages)
+        analyzer = _JsAnalyzer(language, rel_path, source, packages, include_args)
         tree = _parser(kind).parse(analyzer.src)
         root: Node = tree.root_node
         usage = analyzer.run(root)
