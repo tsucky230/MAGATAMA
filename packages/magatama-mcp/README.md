@@ -11,7 +11,7 @@ Model Context Protocol (MCP) サーバーとして、AI コーディングツー
 
 ## 特徴
 
-- 🤖 **MCP 完全対応**: 36 Tools, 3 Prompts, 1 Resource
+- 🤖 **MCP 完全対応**: 42 Tools, 3 Prompts, 1 Resource
 - 🔌 **comP Bridge**: comP の `.comp/index.db` を再パースなしで知識グラフに取り込み
 - 🔌 **AI ツール連携**: Claude Desktop, GitHub Copilot, Cursor
 - 📡 **複数トランスポート**: stdio / SSE
@@ -82,7 +82,7 @@ magatama validate --graph graph.json --repair
 
 ## MCP Tools
 
-全 **41 ツール**を提供します（基本・フレームワーク知識・検索・品質分析・
+全 **42 ツール**を提供します（基本・フレームワーク知識・検索・品質分析・
 AI 支援・comP Bridge）。下表は基本ツールの抜粋です。全ツールの定義は
 [`server/protocol.py`](src/magatama_mcp/server/protocol.py) にあります。
 

@@ -52,7 +52,7 @@ LLM にコードを理解させると全文を読ませてトークンを浪費�
 ソース ─Tree-sitter→ [MAGATAMA] ─→ NetworkX知識グラフ ＋ 47FW事前知識
                        │
                        ▼
-       MCP Server (MCPServer / 41 tools) ・ CLI (Click)
+       MCP Server (MCPServer / 42 tools) ・ CLI (Click)
                        │
                        ▼
           Claude Desktop / Cursor / Copilot
@@ -100,7 +100,7 @@ magatama serve                            # MCPサーバ起動（AIツールか�
 1. `README_jp.md` — 全機能と設計思想の入口
 2. `packages/magatama-core/src/magatama_core/application/usecases/comp_usecase.py` — comP Bridge の中核
 3. `packages/magatama-core/src/magatama_core/infrastructure/storage/comp_index_reader.py` — SQLite→グラフ変換
-4. `packages/magatama-mcp/src/magatama_mcp/server/protocol.py` — 41 の MCP ツールの登録口（`mcp_server.py` は CLI から呼ぶ 15 ツール）
+4. `packages/magatama-mcp/src/magatama_mcp/server/protocol.py` — 42 の MCP ツールの登録口（`mcp_server.py` は CLI から呼ぶ 16 ツール）
 5. `packages/magatama-core/src/magatama_core/application/usecases/framework_usecase.py` — 最大モジュール（133シンボル）
 
 ---
@@ -158,7 +158,7 @@ list_indexed_files の結果から、シンボル数が多い上位 5 ファイ�
 
 ## 🅱️ 旧 YATA でできること（フレームワーク知識・横断検索・分析）
 
-MAGATAMA は YATA の 36 ツールをそのまま継承し、独自のツールを足しています（計 41）。代表的なものを、
+MAGATAMA は YATA の 36 ツールをそのまま継承し、独自のツールを足しています（計 42）。代表的なものを、
 プロンプトと出力イメージで紹介します。
 
 ### B-1. フレームワークの作法を引く — `search_framework_docs`
@@ -319,7 +319,7 @@ LoadCompIndexUseCase — comP の index.db を知識グラフに取り込むユ�
 
 - **速い**: 全ファイルを読ませる待ち時間が消える。地図の該当区画だけを見る。
 - **安い**: 概観なら **約 1/500 のトークン**。API 課金でもコンテキスト枠でも効く。
-- **広い**: 24 言語＋47 フレームワークの作法を横断検索（41 ツール。うち 36 は YATA 由来）。
+- **広い**: 24 言語＋47 フレームワークの作法を横断検索（42 ツール。うち 36 は YATA 由来）。
 - **安全**: 完全ローカル。コードは外に出ない。
 - **楽**: VSCode に comP を入れて開くだけで地図は自動更新。あとは AI に聞くだけ。
 
