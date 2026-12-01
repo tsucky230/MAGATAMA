@@ -367,8 +367,9 @@ def test_contract_version_is_always_right_after_schema_version(
 ) -> None:
     # 保存した JSON から版を見分けるため、オプションに関係なく常に出す(第4版以前の出力にはこのキーがない)
     data = ExternalUsageUseCase().execute(sample_root, **options).to_dict()
-    assert list(data)[:3] == ["schema_version", "contract_version", "tool"]
-    assert data["contract_version"] == 5
+    # 契約 第6版で contract_version の直後に capabilities を足し、版を 6 に上げた(要求 R-round6)
+    assert list(data)[:4] == ["schema_version", "contract_version", "capabilities", "tool"]
+    assert data["contract_version"] == 6
     assert type(data["contract_version"]) is int
 
 

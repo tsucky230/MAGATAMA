@@ -1,14 +1,16 @@
 {
-  "commit": "739235a08fa2287e1bfbe04bfca214de604f1d22",
+  "commit": "efc1cf988916f7d6ade4b05d24b3c592494e36f8",
   "files": {
-    "packages/magatama-core/tests/application/test_external_usage_round5.py": "426a7f2689882e3c1135135acac498555b97670388859cb1e2d846fb3e7fc1d0",
+    "packages/magatama-core/tests/application/test_external_usage_round5.py": "44f25c70960a47f1fe31ecf0f29a128a015c20aeedb53a4417bf9ad413154926",
+    "packages/magatama-core/tests/application/test_external_usage_round6.py": "caf0c4b24d56986e18c921845f054fea9ca5b6bab90e85f1a3e5ee34fee9f6be",
+    "packages/magatama-core/tests/application/test_external_usage_usecase.py": "4e7129f795a34d0f083d67246dd7db4172c9393233366a3ff981e7bce5e49fad",
     "packages/magatama-core/tests/application/test_trace_callers_usecase.py": "84ea4c80a569654c8dac7e85de4f5adc28e1920a59a9e32b0d7add917d7203a4",
     "packages/magatama-mcp/tests/test_external_usage_tools.py": "b6596f01980a98ce54847b7f5567d63c078810919c43a2106daf5c94629c0183",
     "packages/magatama-mcp/tests/test_external_usage_tools_internal.py": "453b0475091c009ac7784eb468f06aa77a33370659817e0c1f10096b1151d344",
-    "packages/magatama-mcp/tests/test_round5_tools.py": "ea9ad905ac1f8af3e45bb1fb015f555983ef9a296d2efb9d9d390d5c765adebb",
+    "packages/magatama-mcp/tests/test_round5_tools.py": "62368f3675494c4d6776659391e57e3288120e3a395fd144e75cc01c3404462c",
     "pyproject.toml": "086c164a95b082d7230da21408d61134e915b74de485f9e8808453bc6fa1739f"
   },
-  "frozen_at": "2026-11-27T23:32:16Z",
+  "frozen_at": "2026-12-01T07:35:56Z",
   "history": [
     {
       "approved_by": null,
@@ -93,19 +95,69 @@
       },
       "note": "ユーザーの指示: JSON に契約の版(contract_version)を足す",
       "request": "R6-contract-version"
+    },
+    {
+      "approved_by": "claude-main",
+      "at": "2026-12-01T07:09:04Z",
+      "commit": "efc1cf988916f7d6ade4b05d24b3c592494e36f8",
+      "metrics": {
+        "asserts": 341,
+        "skip_markers": 0,
+        "test_functions": 147
+      },
+      "note": "契約 第6版(binding_escapes): round6 テスト新規、contract_version 5→6 と capabilities を既存3ファイルに反映。設計 tasks/plan.md",
+      "request": "R-round6"
+    },
+    {
+      "approved_by": "claude-main",
+      "at": "2026-12-01T07:11:50Z",
+      "commit": "efc1cf988916f7d6ade4b05d24b3c592494e36f8",
+      "metrics": {
+        "asserts": 341,
+        "skip_markers": 0,
+        "test_functions": 147
+      },
+      "note": "Gemini 計画レビューの採用: new の callee、Python のデコレータ、f-string の行を足す",
+      "request": "R-round6-gemini-review"
+    },
+    {
+      "approved_by": "claude-main",
+      "at": "2026-12-01T07:24:27Z",
+      "commit": "efc1cf988916f7d6ade4b05d24b3c592494e36f8",
+      "metrics": {
+        "asserts": 341,
+        "skip_markers": 0,
+        "test_functions": 147
+      },
+      "note": "test_external_usage_round6.py を ruff format で整形(中身は変えない)",
+      "request": "R-round6-format"
+    },
+    {
+      "approved_by": "claude-main",
+      "at": "2026-12-01T07:35:56Z",
+      "commit": "efc1cf988916f7d6ade4b05d24b3c592494e36f8",
+      "metrics": {
+        "asserts": 348,
+        "skip_markers": 0,
+        "test_functions": 151
+      },
+      "note": "reviewer の指摘(再帰・B8・タグ付きテンプレート・TS の型の位置・余分な reference)と、効いていなかった条件のテストを足す",
+      "request": "R-round6-reviewer"
     }
   ],
   "metrics": {
-    "asserts": 224,
+    "asserts": 348,
     "skip_markers": 0,
-    "test_functions": 94
+    "test_functions": 151
   },
   "paths": [
     "packages/magatama-core/tests/application/test_external_usage_round5.py",
     "packages/magatama-core/tests/application/test_trace_callers_usecase.py",
-    "packages/magatama-mcp/tests/test_round5_tools.py",
+    "packages/magatama-core/tests/application/test_external_usage_round6.py",
+    "packages/magatama-core/tests/application/test_external_usage_usecase.py",
     "packages/magatama-mcp/tests/test_external_usage_tools.py",
     "packages/magatama-mcp/tests/test_external_usage_tools_internal.py",
+    "packages/magatama-mcp/tests/test_round5_tools.py",
     "pyproject.toml"
   ],
   "version": 1
