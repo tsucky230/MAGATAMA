@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - feat: CLI `magatama callers PATH --file F --function NAME [--line N] [--depth N]` と MCP ツール `trace_callers` を追加。
   comP の索引で関数を 1 つに特定し、呼び出し元を深さまでたどる。結果は `found`・`no_indexed_callers`・`unresolved`・`unknown`。
   comP の呼び出しの辺は名前で引く近似なので、`no_indexed_callers` は呼ばれていないことの証明ではない
+- feat: 利用の地図(契約 第6版)で、読み込んだ名前が呼び出し以外に使われた箇所を `uses` の `kind: "reference"` として記録する
+  (関数の引数・代入の右辺・return・yield・`module.exports`・`export`・`__all__`・オブジェクトや配列の値・spread など、値として
+  読まれた所すべて。TS の型の位置と値の `typeof` は除く)。`const f = _.template; f(x)`(Python は1回だけの代入)の別名をたどって
+  call にし、名前に入れない `require("x")(...)`・`require("x").y(...)`・`export … from` も記録する。最上位の `contract_version` を 6 に
+  上げ、その直後に `capabilities: ["binding_escapes"]` を常に出す。第5版までの記録は変えず、件が増えるだけ。
+  既知の限界(Python の暗黙の書き出しなど)は external_usage_usecase.py の docstring「契約 第6版」B9
 
 ### Changed
 

@@ -67,6 +67,59 @@
     (秘密・個人の情報が入りうる)。例外は、オブジェクト・dict の計算されない鍵の名前(KeyShape.name)だけで、
     これは引き金の条件(設定の鍵)を答えるために出す。鍵に秘密を書くコードでは鍵の名前が出る。
   - 引数の分類の細目は ArgShape の docstring。
+- 契約 第6版(2026-12-01、読み込んだ名前が呼び出し以外に使われた箇所。KAGAMI が「見えている呼び出しがすべて」と
+  言えるようにするため。設計は MAGATAMA の tasks/plan.md):
+  - B1 用語。「読み込みの束縛」は、Python の ``import a``・``import a.b as c``・``from a import x``(別名を含む)、
+    JS/TS の既定・名前つき・名前空間の import、``import x = require()``、require(第2版 R3 の require とみなすものを含む)・
+    ``await import()`` の結果を入れた名前と分割代入(第5版までに uses の名前を解けていたもの)と、B4 の別名。
+    「読み込みの式」は、名前に入れていない外部パッケージの読み込みの式: JS/TS の require(R3 を含む)・``import()`` の呼び出しで、
+    指定子が外部パッケージに決まるもの。Python の ``importlib.import_module(...)``・``__import__(...)`` で、読み込む名前が
+    決まるもの(候補が複数なら候補ごとに1件ずつ記録する)
+  - B2 読み込みの束縛の名前が「値として読まれた」ら、uses に ``kind == "reference"`` を1件出す。値として読まれた、とは
+    次の除外のどれでもない式の中の参照すべて(場所を列挙しない。依頼の例: 関数の引数、代入・変数の初期化の右辺、return・
+    yield、``module.exports = t``・``module.exports = { t }``、オブジェクト・配列・dict・list・tuple・set の値、spread・
+    ``*t``・``**t``。ほかに三項・論理演算・カンマ演算・await・throw・添字(``obj[t]``)・クラスのフィールド・既定の引数・JSX の値など)。
+    除外: (1) 呼び出しの callee(今までどおり call)、(2) 属性・添字の連なりの先頭(``t.x`` は今までどおり ``…/template.x`` の
+    1件だけ。``t`` だけの reference を重ねて出さない。連なりを解けない ``t[k]`` の ``t`` は reference)、(3) 宣言・import・
+    引数の名前そのもの、代入の左辺、``del`` の対象、(4) TypeScript の型の位置(型注釈・``typeof t`` の型・型引数・interface など)、
+    (5) JS/TS の値の ``typeof t``(関数を外へ出さない)。Python の型注釈の中の名前は除外しない(第5版までの from import の名前と同じ)
+  - B3 書き出し: ``export { t }``・``export { t as u }``・``export default t`` は ``t`` の位置で reference。``{ t }``(略記)も B2 の値。
+    名前に入れない再書き出し ``export { x } from "p"``・``export { x as y } from "p"`` は ``x`` の位置で ``p.x``、
+    ``export { default } from "p"`` は ``p``、``export * from "p"``・``export * as ns from "p"`` は文の先頭の位置で ``p`` の
+    reference。型だけの再書き出し(``export type {…} from``、``export { type X } from`` の X)は出さない。
+    Python は、ファイル直下の ``__all__`` への ``=``・注釈付きの ``=``・``+=`` の右辺が list・tuple の表示のとき、その要素の
+    文字列の定数のうち、読み込みの束縛の名前と一致するものを、その文字列の位置で reference として出す
+  - B4 別名: JS/TS の ``const f = <式>``(f は識別子。分割代入でない)で、式(括弧・``as``・``!``・``satisfies`` を外す)が
+    読み込みの束縛の名前・その属性の連なり(``_.template``)・読み込みの式のとき、f を別名とする。f の参照は、参照の位置から
+    外側のスコープへたどって最初に見つかる f の宣言がその const 宣言1つだけのときに解き、f が表す名前として call・reference に
+    する(``const f = _.template; f(x)`` → ``lodash.template`` の call、``run(f)`` → ``lodash.template`` の reference)。
+    別名の別名もたどる(深さの上限は文字列の候補の解決と同じ)。let・var・分割代入・関数の引数・再代入される名前はたどらない
+    (右辺の reference が残る)。
+    Python は、同じスコープ(モジュール・関数・lambda。クラス本体は外側に含める)でその名前への束縛がその代入1つだけで、
+    global・nonlocal の宣言・破壊的メソッドの対象(値が決まらない名前)でなく、モジュールのスコープならファイル直下に
+    ``from x import *`` がないとき、``f = <式>`` を別名とする。参照の解き方と式の条件は JS/TS と同じ。
+    ``import_module(...)`` の戻り値を入れた ``m = importlib.import_module("yaml")`` も、この規則で ``yaml`` の別名になる。
+    読み込みの束縛として既に解ける名前は、今までどおりその束縛で解く(別名を見ない)
+  - B5 読み込みの式は、それ自体を読み込みの束縛の名前と同じに扱う: その場で呼べば call(``require("lodash/template")("x")`` →
+    ``lodash/template``)、属性の連なりの先頭なら連なりの名前(``require("lodash").template("x")`` → ``lodash.template`` の call)、
+    値として読まれれば reference(``module.exports = require("x")``、``run(require("x"))``)。名前は、JS/TS は指定子(require の
+    束縛と同じ書き方)、Python の ``import_module(n)`` は n、``__import__(n)`` は引数が1つのとき n のドット区切りの先頭、
+    2つ以上のとき n。``import()``(await なし)は Promise なので、属性・呼び出しの先(``.then(m => …)``)を追わず、
+    呼び出しの位置で指定子の reference を1件出す(await したものは ``await import()`` の束縛と同じ)。位置は読み込みの呼び出しの先頭
+  - B6 reference の行の項目は今までどおり(file・line・col は B2〜B5 の位置、enclosing・enclosing_line は第5版と同じ決め方、
+    args・arg_count・has_spread_arg は None)。B4・B5 で増えた call は、include_args なら第5版と同じく引数の形を持つ
+  - B7 最上位の ``contract_version``(この版では 6)の直後に ``capabilities``(文字列のリスト)を、オプションに関係なく常に出す。
+    この版では ``["binding_escapes"]``: B2〜B5 を LANGUAGES のすべての言語で行う、という宣言。将来、一部の言語だけで
+    行えない能力は ``能力:言語`` の形で出す(版を上げる)
+  - B8 第5版までの uses・imports・gaps・internal_imports の各件は、値・並び順とも変えない(B2〜B5 で uses に件が増えるだけ)
+  - B9 既知の限界(binding_escapes の宣言はこれらを含まない):
+    Python のファイル直下の import は ``__all__`` に書かなくてもほかのファイルから属性として使える(暗黙の書き出し)が、構文上の
+    使用がないので記録しない。``__all__`` の ``.extend``・``.append``・計算した値も記録しない。``from x import *`` で入る名前は
+    束縛として持たないので記録しない。``globals()``・``getattr(mod, "名前")`` などの文字列による取り出しは記録しない
+    (``getattr(yaml, n)`` の ``yaml`` は B2 で reference)。
+    JS/TS の読み込みの束縛は名前で引くので、同じ名前の引数・内側の宣言も読み込みの名前として出る(余分に出るだけで、見逃しではない)。
+    ``t.call(…)``・``t.apply(…)``・``t.bind(…)`` は ``lodash/template.call`` のように名前の後ろに付いた call になる。
+    AMD の ``define([...], fn)`` の fn の引数は、第5版までと同じ扱い
 - 第2版の R2 からの変更: ``import_module(".x", package=__package__)`` は ``__package__`` が自分のパッケージなので
   ``dynamic_import`` の gap に出さない(外部パッケージの読み込みではない)。``internal_imports`` の col は imports と同じ決め方
 """
@@ -85,7 +138,8 @@ from typing import Any, NamedTuple
 
 SCHEMA_VERSION = "1"
 # 契約の版。to_dict の最上位に常に出す(第5版で足した。第4版以前の出力にはこのキーがない)
-CONTRACT_VERSION = 5
+CONTRACT_VERSION = 6
+CAPABILITIES = ("binding_escapes",)
 
 LANGUAGES = ("python", "javascript", "typescript")
 
@@ -367,6 +421,7 @@ class ExternalUsageResult:
         result = {
             "schema_version": self.schema_version,
             "contract_version": CONTRACT_VERSION,
+            "capabilities": list(CAPABILITIES),
             "tool": {"name": "magatama", "version": self.tool_version},
             "root": self.root,
             "files_scanned": {lang: self.files_scanned.get(lang, 0) for lang in LANGUAGES},
@@ -836,6 +891,9 @@ class _PyAnalyzer:
 
     # ---- 走査
     def run(self, tree: ast.Module) -> FileUsage:
+        for parent in ast.walk(tree):
+            for child in ast.iter_child_nodes(parent):
+                child._magatama_parent = parent
         module_scope = _PyScope(None)
         self.scope_of[id(tree)] = module_scope
         self._collect(tree, module_scope)
@@ -968,6 +1026,42 @@ class _PyAnalyzer:
         for child in node.orelse:
             self._visit(child, st._replace(cond=True))
 
+    def _dunder_all(self, value: ast.expr, st: _PyState) -> None:
+        if (
+            st.scope.parent is not None
+            or st.in_func
+            or not isinstance(value, (ast.List, ast.Tuple))
+        ):
+            return
+        imported = self.bindings
+        for element in value.elts:
+            if (
+                isinstance(element, ast.Constant)
+                and isinstance(element.value, str)
+                and element.value in imported
+            ):
+                for qualified, _ in imported[element.value]:
+                    self._use("reference", qualified, element, st)
+
+    def _v_Assign(self, node: ast.Assign, st: _PyState) -> None:
+        if any(isinstance(target, ast.Name) and target.id == "__all__" for target in node.targets):
+            self._dunder_all(node.value, st)
+        self._children(node, st)
+
+    def _v_AnnAssign(self, node: ast.AnnAssign, st: _PyState) -> None:
+        if isinstance(node.target, ast.Name) and node.target.id == "__all__" and node.value:
+            self._dunder_all(node.value, st)
+        self._children(node, st)
+
+    def _v_AugAssign(self, node: ast.AugAssign, st: _PyState) -> None:
+        if (
+            isinstance(node.op, ast.Add)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "__all__"
+        ):
+            self._dunder_all(node.value, st)
+        self._children(node, st)
+
     @staticmethod
     def _chain(node: ast.AST) -> tuple[str, list[str]] | None:
         attrs: list[str] = []
@@ -978,9 +1072,45 @@ class _PyAnalyzer:
             return node.id, attrs[::-1]
         return None
 
-    def _qualified(self, chain: tuple[str, list[str]]) -> list[str]:
+    def _alias_names(self, node: ast.expr, scope: _PyScope, depth: int = 0) -> list[str]:
+        if depth > MAX_RESOLVE_DEPTH:
+            return []
+        chain = self._chain(node)
+        if chain is not None:
+            root, attrs = chain
+            direct = [".".join([q, *attrs]) for q, _ in self.bindings.get(root, [])]
+            if direct:
+                return direct
+            current: _PyScope | None = scope
+            while current is not None:
+                found = current.bindings.get(root)
+                if found is not None:
+                    if (
+                        len(found) != 1
+                        or found[0][0] != "assign"
+                        or found[0][1] is None
+                        or root in self.unstable
+                        or (current.parent is None and self.star)
+                    ):
+                        return []
+                    return [
+                        ".".join([name, *attrs])
+                        for name in self._alias_names(found[0][1], current, depth + 1)
+                    ]
+                current = current.parent
+        if isinstance(node, ast.Call):
+            return self._dynamic_modules(node, scope)
+        return []
+
+    def _qualified(self, chain: tuple[str, list[str]], scope: _PyScope | None = None) -> list[str]:
         root, attrs = chain
-        return [".".join([q, *attrs]) for q, _ in self.bindings.get(root, [])]
+        direct = [".".join([q, *attrs]) for q, _ in self.bindings.get(root, [])]
+        if direct or scope is None:
+            return direct
+        return [
+            ".".join([name, *attrs])
+            for name in self._alias_names(ast.Name(id=root, ctx=ast.Load()), scope)
+        ]
 
     @staticmethod
     def _member_name(node: ast.AST) -> str | None:
@@ -1102,21 +1232,41 @@ class _PyAnalyzer:
 
     def _v_Call(self, node: ast.Call, st: _PyState) -> None:
         chain = self._chain(node.func)
-        qualified = self._qualified(chain) if chain else []
+        direct = self._qualified(chain) if chain else []
+        qualified = self._qualified(chain, st.scope) if chain else []
+        loaded: list[str] = []
         if chain is not None:
             root, attrs = chain
             # import で束縛し直された名前は組み込みではない
             builtin = root not in self.bindings and not attrs
-            if _EVAL_CALLEES & set(qualified):
+            if _EVAL_CALLEES & set(direct):
                 self._gap("dynamic_eval", node, f"{root} による文字列のコードの実行")
-            if (builtin and root == "__import__") or _DYNAMIC_IMPORT_CALLEES & set(qualified):
-                self._dynamic_import(node, st, set(qualified))
+            if (builtin and root == "__import__") or _DYNAMIC_IMPORT_CALLEES & set(direct):
+                loaded = self._dynamic_import(node, st, set(direct))
             elif (
                 (root == "__builtins__" and attrs[:1] == ["__import__"])
-                or "builtins.__import__" in qualified
+                or "builtins.__import__" in direct
                 or (builtin and root == "getattr" and self._getattr_import(node))
             ):
                 self._gap("dynamic_import", node, "間接的な動的 import(候補を追わない)")
+        if loaded:
+            parent = getattr(node, "_magatama_parent", None)
+            if isinstance(parent, ast.Attribute) and parent.value is node:
+                current: ast.AST = parent
+                attrs = [parent.attr]
+                while isinstance(getattr(current, "_magatama_parent", None), ast.Attribute):
+                    current = current._magatama_parent
+                    attrs.append(current.attr)
+                outer = getattr(current, "_magatama_parent", None)
+                kind = (
+                    "call" if isinstance(outer, ast.Call) and outer.func is current else "reference"
+                )
+                for module in loaded:
+                    name = ".".join([module, *attrs])
+                    self._use(kind, name, node, st, outer if kind == "call" else None)
+            elif not isinstance(parent, ast.Expr):
+                for module in loaded:
+                    self._use("reference", module, node, st)
         if not qualified:
             self._children(node, st)
             return
@@ -1140,12 +1290,30 @@ class _PyAnalyzer:
             return None if isinstance(arg, ast.Starred) else arg
         return next((kw.value for kw in node.keywords if kw.arg in keywords), None)
 
-    def _dynamic_import(self, node: ast.Call, st: _PyState, names: set[str]) -> None:
+    def _dynamic_modules(self, node: ast.Call, scope: _PyScope) -> list[str]:
+        chain = self._chain(node.func)
+        if chain is None:
+            return []
+        root, attrs = chain
+        qualified = set(self._qualified(chain))
+        builtin = root not in self.bindings and not attrs
+        if not ((builtin and root == "__import__") or _DYNAMIC_IMPORT_CALLEES & qualified):
+            return []
+        arg = self._call_arg(node, 0, "name", "mod_name")
+        resolved = self._resolve(arg, scope) if arg is not None else None
+        if resolved is None:
+            return []
+        modules = [m for m in resolved[1] if m and not m.startswith(".")]
+        if builtin and root == "__import__" and len(node.args) + len(node.keywords) == 1:
+            modules = [m.split(".", maxsplit=1)[0] for m in modules]
+        return list(dict.fromkeys(modules))
+
+    def _dynamic_import(self, node: ast.Call, st: _PyState, names: set[str]) -> list[str]:
         arg = self._call_arg(node, 0, "name", "mod_name")
         resolved = self._resolve(arg, st.scope) if arg is not None else None
         if resolved is None:
             self._gap("dynamic_import", node, "読み込む名前が静的に決まらない")
-            return
+            return []
         context = "type_only" if (st.type_only or self.stub) else "dynamic"
         modules: list[str] = []
         for module in dict.fromkeys(resolved[1]):
@@ -1158,7 +1326,7 @@ class _PyAnalyzer:
                 )
                 if packages is None and not package_is_runtime_context:
                     self._gap("dynamic_import", node, "相対名の package が静的に決まらない")
-                    return
+                    return []
                 self.usage.internal_imports.append(
                     InternalImportRecord(
                         "python",
@@ -1190,10 +1358,15 @@ class _PyAnalyzer:
                     st.enclosing,
                 )
             )
+        result = list(dict.fromkeys(modules))
+        builtin_import = isinstance(node.func, ast.Name) and node.func.id == "__import__"
+        if builtin_import and len(node.args) + len(node.keywords) == 1:
+            result = [module.split(".", maxsplit=1)[0] for module in result]
+        return result
 
     def _v_Attribute(self, node: ast.Attribute, st: _PyState) -> None:
         chain = self._chain(node)
-        qualified = self._qualified(chain) if chain else []
+        qualified = self._qualified(chain, st.scope) if chain else []
         if not qualified:
             self._children(node, st)
             return
@@ -1207,9 +1380,8 @@ class _PyAnalyzer:
                 self._gap("dynamic_eval", node, f"{node.id} による文字列のコードの実行")
         # from import で入れた名前を呼ばずに使う場合(属性の参照と同じ扱い)
         if isinstance(node.ctx, ast.Load):
-            for qualified, is_member in self.bindings.get(node.id, []):
-                if is_member:
-                    self._use("reference", qualified, node, st)
+            for qualified in self._qualified((node.id, []), st.scope):
+                self._use("reference", qualified, node, st)
 
     def _v_Constant(self, node: ast.Constant, st: _PyState) -> None:
         if isinstance(node.value, str) and self.packages:

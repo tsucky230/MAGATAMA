@@ -234,6 +234,8 @@ class _JsAnalyzer:
         self.require_names: set[str] = {"require"}
         # ローカル名 -> [(修飾名, 名前付き import・分割代入で入れた名前か, パッケージ名)]
         self.bindings: dict[str, list[tuple[str, bool, str]]] = {}
+        # 契約 第6版 B4: const 宣言の初期化式のノード id(別名にできるのは const だけ)
+        self.const_values: set[int] = set()
 
     # ---- 位置(tree-sitter の列はバイト数なので文字数に直す)
     def _line(self, node: Node) -> int:
@@ -272,6 +274,14 @@ class _JsAnalyzer:
             name = node.child_by_field_name("name")
             value = node.child_by_field_name("value")
             if name is not None and name.type == "identifier":
+                declaration = node.parent
+                is_const = (
+                    declaration is not None
+                    and declaration.type == "lexical_declaration"
+                    and any(child.type == "const" for child in declaration.children)
+                )
+                if is_const and value is not None:
+                    self.const_values.add(value.id)
                 scope.bind(_text(name), "assign" if value is not None else "other", value)
             elif name is not None:
                 for ident in _identifiers_in(name):
@@ -592,6 +602,18 @@ class _JsAnalyzer:
             bool(specifiers) and not locals_ and all(self._has_type_token(s) for s in specifiers)
         )
         context = self._context(node, st, type_only=type_only)
+        if not is_import and not type_only and not self._is_internal(spec):
+            if specifiers:
+                for spec_node in specifiers:
+                    if self._has_type_token(spec_node):
+                        continue
+                    name_node = spec_node.child_by_field_name("name")
+                    value = _string_value(name_node) if name_node is not None else None
+                    name = _text(name_node) if value is None else value
+                    qualified = spec if name == "default" else f"{spec}.{name}"
+                    self._use("reference", qualified, package_top(spec), name_node or spec_node, st)
+            else:
+                self._use("reference", spec, package_top(spec), node, st)
         if self._is_internal(spec):
             self._record_internal(node, spec, "import" if is_import else "export_from", context)
         if is_relative_spec(spec):
@@ -802,10 +824,111 @@ class _JsAnalyzer:
             return _text(node), props[::-1]
         return None
 
-    def _qualified(self, chain: tuple[str, list[str]]) -> list[tuple[str, str]]:
+    def _load_modules(self, node: Node, scope: _Scope) -> list[str]:
+        node = _unwrap(node)
+        if node.type != "call_expression":
+            return []
+        function = node.child_by_field_name("function")
+        arguments = node.child_by_field_name("arguments")
+        if function is None or arguments is None or not self._is_load_callee(function):
+            return []
+        args = [a for a in arguments.named_children if a.type != "comment"]
+        if not args:
+            return []
+        literal = _string_value(args[0])
+        resolved = ("str", [literal]) if literal is not None else self._resolve(args[0], scope)
+        if resolved is None:
+            return []
+        return list(dict.fromkeys(m for m in resolved[1] if m and not self._is_internal(m)))
+
+    @staticmethod
+    def _is_value_load(node: Node, function: Node) -> bool:
+        """B5 の読み込みの式は require(module.require を含む)と import() だけ(importScripts・AMD の一覧は含めない)。"""
+        if function.type == "identifier" and _text(function) == "importScripts":
+            return False
+        arguments = node.child_by_field_name("arguments")
+        first = next((a for a in arguments.named_children if a.type != "comment"), None)
+        return not (function.type != "import" and first is not None and first.type == "array")
+
+    def _load_expression_use(self, node: Node, st: _State) -> bool:
+        modules = self._load_modules(node, st.scope)
+        if not modules:
+            return False
+        function = node.child_by_field_name("function")
+        if function is None or not self._is_value_load(node, function):
+            return False
+        if node.parent is not None and node.parent.type == "expression_statement":
+            return True  # 値を捨てる文は reference を出さない
+        parent = node.parent
+        while parent is not None and parent.type in _WRAPPERS:
+            parent = parent.parent
+        if function.type == "import" and (parent is None or parent.type != "await_expression"):
+            for module in modules:
+                self._use("reference", module, package_top(module), node, st)
+            return True
+        target, _ = self._binding_target(node)
+        if target is not None:
+            return False
+        current = node
+        props: list[str] = []
+        while current.parent is not None and current.parent.type == "member_expression":
+            parent = current.parent
+            if parent.child_by_field_name("object") != current:
+                break
+            props.append(_text(parent.child_by_field_name("property")))
+            current = parent
+        parent = current.parent
+        kind = (
+            "call"
+            if parent is not None
+            and parent.type in ("call_expression", "new_expression")
+            and parent.child_by_field_name(
+                "constructor" if parent.type == "new_expression" else "function"
+            )
+            == current
+            else "reference"
+        )
+        for module in modules:
+            name = ".".join([module, *props])
+            self._use(kind, name, package_top(module), node, st, parent if kind == "call" else None)
+        return True
+
+    def _alias_qualified(
+        self, root: str, props: list[str], scope: _Scope, depth: int = 0
+    ) -> list[tuple[str, str]]:
+        if depth > _MAX_RESOLVE_DEPTH or root in self.unstable:
+            return []
+        current: _Scope | None = scope
+        while current is not None:
+            found = current.bindings.get(root)
+            if found is not None:
+                kind, value_node = found[0]
+                if (
+                    len(found) != 1
+                    or kind != "assign"
+                    or value_node is None
+                    or value_node.id not in self.const_values
+                ):
+                    return []
+                value = _unwrap(found[0][1])
+                chain = self._chain(value)
+                if chain is not None:
+                    base = self._qualified(chain, current, depth + 1)
+                    return [(".".join([name, *props]), top) for name, top in base]
+                loaded = self._load_modules(value, current)
+                return [(".".join([name, *props]), package_top(name)) for name in loaded]
+            current = current.parent
+        return []
+
+    def _qualified(
+        self, chain: tuple[str, list[str]], scope: _Scope | None = None, depth: int = 0
+    ) -> list[tuple[str, str]]:
         """連なりの先頭の名前を import の束縛で解いた (名前, パッケージ名) の一覧。"""
         root, props = chain
-        return [(".".join([q, *props]), top) for q, _, top in self.bindings.get(root, [])]
+        direct = [(".".join([q, *props]), top) for q, _, top in self.bindings.get(root, [])]
+        if direct or scope is None:
+            return direct
+        return self._alias_qualified(root, props, scope, depth)
 
     @staticmethod
     def _shape_node(node: Node) -> Node:
@@ -952,11 +1075,14 @@ class _JsAnalyzer:
     def _uses_visit(self, node: Node, st: _State) -> bool:
         kind = node.type
         if kind in ("call_expression", "new_expression"):
+            if kind == "call_expression" and self._load_expression_use(node, st):
+                return True
             return self._callee_visit(node, st)
         if kind in ("member_expression", "subscript_expression"):
             chain = self._chain(node)
-            qualified = self._qualified(chain) if chain else []
-            for name, top in qualified:
+            qualified = self._qualified(chain, st.scope) if chain else []
+            closing = node.parent is not None and node.parent.type == "jsx_closing_element"
+            for name, top in [] if closing else qualified:
                 self._use("reference", name, top, node, st)
             return not qualified
         if kind in ("identifier", "shorthand_property_identifier"):
@@ -967,6 +1093,17 @@ class _JsAnalyzer:
         elif kind in ("string", "template_string"):
             self._string_reference(node)
         return True
+
+    @staticmethod
+    def _under_value_typeof(node: Node) -> bool:
+        parent = node.parent
+        while parent is not None and parent.type in _WRAPPERS:
+            parent = parent.parent
+        return (
+            parent is not None
+            and parent.type == "unary_expression"
+            and _text(parent.child_by_field_name("operator")) == "typeof"
+        )
 
     def _string_reference(self, node: Node) -> None:
         if not self.packages:
@@ -984,42 +1121,61 @@ class _JsAnalyzer:
             string_reference_gaps(self.language, self.file, self._line(node), value, self.packages)
         )
 
-    # 式の中の値として使われる位置(宣言・import の名前を参照と取り違えないための許可リスト)
-    _VALUE_PARENTS = frozenset(
-        {
-            "arguments",
-            "array",
-            "return_statement",
-            "await_expression",
-            "spread_element",
-            "ternary_expression",
-            "binary_expression",
-            "sequence_expression",
-            "jsx_expression",
-            "parenthesized_expression",
-        }
-    )
+    @staticmethod
+    def _is_declared_name(node: Node, parent: Node) -> bool:
+        kind = parent.type
+        if kind in ("required_parameter", "optional_parameter"):
+            return parent.child_by_field_name("pattern") == node
+        if kind == "assignment_pattern":
+            return parent.child_by_field_name("left") == node
+        if kind == "arrow_function":
+            return parent.child_by_field_name("parameter") == node
+        if kind in _FUNCTION_TYPES or kind in _CLASS_TYPES:
+            return parent.child_by_field_name("name") == node
+        return False
 
     def _bare_reference(self, node: Node, st: _State) -> None:
-        # 名前付き import・分割代入で入れた名前を、呼ばずに式の中で使う場合
         parent = node.parent
-        entries = self.bindings.get(_text(node))
-        if not entries or parent is None:
+        chain = (_text(node), [])
+        entries = self._qualified(chain, st.scope)
+        if not entries or parent is None or self._in_type_position(node):
             return
-        value_fields = {
-            "pair": "value",
-            "variable_declarator": "value",
-            "assignment_expression": "right",
-            "arrow_function": "body",
-        }
-        if parent.type in value_fields:
-            if parent.child_by_field_name(value_fields[parent.type]) != node:
+        if self._under_value_typeof(node) or (
+            parent.type == "unary_expression"
+            and _text(parent.child_by_field_name("operator")) == "delete"
+        ):
+            return
+        if parent.type in _DECLARATION_PARENTS or self._is_declared_name(node, parent):
+            return
+        if parent.type in ("nested_type_identifier", "jsx_closing_element"):
+            return  # 型の中の識別子・JSX の閉じタグ
+        if parent.type == "export_specifier":
+            clause = parent.parent
+            statement = clause.parent if clause is not None else None
+            if statement is not None and statement.child_by_field_name("source") is not None:
+                return  # 名前に入れない再書き出し(source のある export)
+        if parent.type == "variable_declarator" and parent.child_by_field_name("name") == node:
+            return
+        if parent.type in ("assignment_expression", "augmented_assignment_expression") and (
+            parent.child_by_field_name("left") == node
+        ):
+            return
+        if (
+            parent.type in ("call_expression", "new_expression")
+            and parent.child_by_field_name(
+                "constructor" if parent.type == "new_expression" else "function"
+            )
+            == node
+        ):
+            return
+        if parent.type == "member_expression" and parent.child_by_field_name("object") == node:
+            return
+        if parent.type == "subscript_expression" and parent.child_by_field_name("object") == node:
+            index = parent.child_by_field_name("index")
+            if index is not None and _string_value(index) is not None:
                 return
-        elif parent.type not in self._VALUE_PARENTS:
-            return
-        for qualified, is_member, top in entries:
-            if is_member:
-                self._use("reference", qualified, top, node, st)
+        for qualified, top in entries:
+            self._use("reference", qualified, top, node, st)
 
     def _callee_visit(self, node: Node, st: _State) -> bool:
         is_new = node.type == "new_expression"
@@ -1028,14 +1184,14 @@ class _JsAnalyzer:
             return True
         self._eval_gap(node, function, is_new)
         chain = self._chain(function)
-        qualified = self._qualified(chain) if chain else []
+        qualified = self._qualified(chain, st.scope) if chain else []
         if not qualified:
             return True
         for name, top in qualified:
             self._use("call", name, top, function, st, node)
         # 呼び出しの先の連なりは1件にまとめたので、引数だけを続けて走査する
         for child in node.children:
-            if child.type in ("arguments", "type_arguments"):
+            if child.type in ("arguments", "type_arguments", "template_string"):
                 self._walk(child, st, self._uses_visit)
         return False
 
